@@ -1078,7 +1078,7 @@ class App(tk.Tk):
         except Exception as e:
             messagebox.showerror("Учёт СИЗ", f"Не удалось прочитать файл:\n{e}")
             return
-        stats = {"employees": 0, "items": 0, "norms": 0, "skipped": 0}
+        stats = {"employees": 0, "updated": 0, "items": 0, "norms": 0, "skipped": 0}
         for sheet, rows in tables:
             if len(rows) < 2:
                 continue
@@ -1107,17 +1107,20 @@ class App(tk.Tk):
             "Учёт СИЗ",
             f"Импорт завершён:\n"
             f"• сотрудников добавлено: {stats['employees']}\n"
+            f"• сотрудников обновлено: {stats['updated']}\n"
             f"• СИЗ добавлено: {stats['items']}\n"
             f"• норм добавлено: {stats['norms']}\n"
             f"• пропущено (дубли/нераспознано): {stats['skipped']}")
 
     def _import_employees(self, headers, rows, stats):
+        """Синхронизация: совпадение по ФИО — данные обновляются из файла,
+        сотрудники, которых нет в файле, остаются без изменений."""
         fio_i = _col(headers, "фио", "ф.и.о", "сотрудник")
         tab_i = _col(headers, "таб")
         pos_i = _col(headers, "должност")
         dep_i = _col(headers, "подраздел", "отдел", "цех", "служб")
-        known = {(e["fio"].strip().lower(), (e.get("position") or "").strip().lower())
-                 for e in self.data["employees"]}
+        by_fio = {e["fio"].strip().lower(): e for e in self.data["employees"]}
+        seen = set()
         for row in rows[1:]:
             fio = _cell(row, fio_i)
             if not fio:
@@ -1125,24 +1128,27 @@ class App(tk.Tk):
             tabn = _cell(row, tab_i)
             pos = _cell(row, pos_i)
             dep = _cell(row, dep_i)
-            key = (fio.lower(), pos.lower())
-            if key in known:
-                emp = next((e for e in self.data["employees"]
-                            if e["fio"].strip().lower() == fio.lower()
-                            and (e.get("position") or "").strip().lower() == pos.lower()), None)
-                if emp is not None and dep and not emp.get("dep"):
-                    emp["dep"] = dep
-                    stats["employees"] += 1
-                elif emp is not None and tabn and not emp.get("tab"):
-                    emp["tab"] = tabn
-                    stats["employees"] += 1
+            key = fio.strip().lower()
+            if key in seen:
+                stats["skipped"] += 1
+                continue
+            seen.add(key)
+            emp = by_fio.get(key)
+            if emp is not None:
+                changed = False
+                for field, value in (("tab", tabn), ("position", pos), ("dep", dep)):
+                    if value and value != (emp.get(field) or ""):
+                        emp[field] = value
+                        changed = True
+                if changed:
+                    stats["updated"] += 1
                 else:
                     stats["skipped"] += 1
                 continue
-            known.add(key)
-            self.data["employees"].append({"id": next_id(self.data), "fio": fio,
-                                           "tab": tabn,
-                                           "position": pos, "dep": dep})
+            emp = {"id": next_id(self.data), "fio": fio, "tab": tabn,
+                   "position": pos, "dep": dep}
+            self.data["employees"].append(emp)
+            by_fio[key] = emp
             stats["employees"] += 1
 
     def _import_items(self, headers, rows, stats):
