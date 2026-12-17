@@ -381,25 +381,6 @@ class App(tk.Tk):
         except tk.TclError:
             pass
 
-    @staticmethod
-    def _wrap_text(text, font, cap):
-        """Разбивает текст на строки не шире cap. Возвращает (строки, самая широкая)."""
-        words = str(text).split()
-        if not words:
-            return [""], 0
-        lines, cur, widest = [], "", 0
-        for w in words:
-            cand = f"{cur} {w}".strip()
-            if cur and font.measure(cand) > cap:
-                widest = max(widest, font.measure(cur))
-                lines.append(cur)
-                cur = w
-            else:
-                cur = cand
-        widest = max(widest, font.measure(cur))
-        lines.append(cur)
-        return lines, widest
-
     def save_employee(self):
         fio = self.emp_fio.get().strip()
         tabn = self.emp_tab.get().strip()
@@ -500,7 +481,7 @@ class App(tk.Tk):
             side="left", fill="x", expand=True)
         frame, self.tree_items = self._tree(
             tab, [("id", "№"), ("name", "Наименование"),
-                  ("qty", "Количество"), ("unit", "Единица\nизмерения"),
+                  ("qty", "Количество"), ("unit", "Единица измерения"),
                   ("wh", "Склад")],
             widths=[60, 190, 110, 90, 140])
         btns = ttk.Frame(tab)
@@ -532,15 +513,15 @@ class App(tk.Tk):
         query = self.item_search.get().strip().lower()
         f = tkfont.Font(font=("Segoe UI", 10))
         try:
-            cap = self.winfo_fpixels("15c")
+            cap = self.winfo_fpixels("20c")
         except tk.TclError:
-            cap = 567
+            cap = 756
         try:
-            floor = self.winfo_fpixels("5c")
+            floor = self.winfo_fpixels("12c")
         except tk.TclError:
-            floor = 189
-        nums, ids, qtys, units, whs = [], [], [], [], []
-        max_lines, name_w = 1, 0
+            floor = 454
+        nums, qtys, units, whs = [], [], [], []
+        name_w, wh_w = 0, 0
         num = 0
         for i in self.data["items"]:
             qty = self.data["stock"].get(str(i["id"]), 0)
@@ -551,30 +532,29 @@ class App(tk.Tk):
                     and query not in wh.lower():
                 continue
             num += 1
-            lines, w = self._wrap_text(i["name"], f, cap)
-            shown = "\n".join(lines) if len(lines) > 1 else i["name"]
-            max_lines = max(max_lines, len(lines))
-            name_w = max(name_w, min(w + 20, cap))
+            name_w = max(name_w, min(f.measure(i["name"]) + 20, cap))
+            wh_w = max(wh_w, min(f.measure(wh) + 20, cap))
             tag = ("odd",) if (num - 1) % 2 else ()
             nums.append(num)
-            ids.append(i["id"])
             qtys.append(qty)
             units.append(i["unit"])
             whs.append(wh)
             self.tree_items.insert("", "end", iid=str(i["id"]), tags=tag,
-                                   values=(num, shown, qty, i["unit"], wh))
+                                   values=(num, i["name"], qty, i["unit"], wh))
         self._fit_column(self.tree_items, "id", "№", nums)
         self._fit_column(self.tree_items, "qty", "Количество", qtys)
-        self._fit_column(self.tree_items, "unit", "Единица\nизмерения", units)
-        self._fit_column(self.tree_items, "wh", "Склад", whs)
+        self._fit_column(self.tree_items, "unit", "Единица измерения", units)
         try:
+            fh = tkfont.Font(font=("Segoe UI", 10, "bold"))
+            wh_w = max(wh_w, fh.measure("Склад") + 20)
             width = int(max(name_w, floor))
             self.tree_items.column("name", width=width,
                                    minwidth=width, stretch=False)
+            width = int(max(wh_w, floor))
+            self.tree_items.column("wh", width=width,
+                                   minwidth=width, stretch=False)
         except tk.TclError:
             pass
-        self._style.configure("Treeview",
-                              rowheight=27 if max_lines == 1 else 27 * max_lines + 4)
 
     def save_item(self):
         name = self.item_name_var.get().strip()
