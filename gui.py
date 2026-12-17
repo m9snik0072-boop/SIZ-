@@ -111,12 +111,11 @@ class App(tk.Tk):
     @staticmethod
     def _tree(parent, columns, widths=()):
         frame = ttk.Frame(parent)
-        tree = ttk.Treeview(frame, columns=columns, show="headings", height=12)
-        for col, text in columns:
+        tree = ttk.Treeview(frame, columns=[c for c, _ in columns],
+                            show="headings", height=12)
+        for (col, text), w in zip(columns, widths):
             tree.heading(col, text=text)
-            tree.column(col, anchor="w")
-        for col, w in widths:
-            tree.column(col[0], width=w)
+            tree.column(col, anchor="w", width=w or 120)
         vsb = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=vsb.set)
         tree.pack(side="left", fill="both", expand=True)
@@ -141,7 +140,7 @@ class App(tk.Tk):
         nb.add(tab, text="Сотрудники")
         frame, self.tree_emp = self._tree(tab, [("id", "№"), ("fio", "ФИО"),
                                                 ("pos", "Должность")],
-                                          widths=[(50, 60), (340, 340), (250, 250)])
+                                          widths=[60, 340, 250])
         frame.pack(fill="both", expand=True, pady=(0, 8))
         form = ttk.Frame(tab)
         form.pack(fill="x")
@@ -200,7 +199,7 @@ class App(tk.Tk):
         frame, self.tree_items = self._tree(
             tab, [("id", "№"), ("name", "Наименование"), ("unit", "Ед."),
                   ("period", "Срок носки, мес"), ("stock", "На складе")],
-            widths=[(50, 60), (280, 280), (60, 60), (130, 130), (110, 110)])
+            widths=[60, 280, 60, 130, 110])
         frame.pack(fill="both", expand=True, pady=(0, 8))
         form = ttk.Frame(tab)
         form.pack(fill="x")
@@ -268,7 +267,7 @@ class App(tk.Tk):
         nb.add(tab, text="Склад")
         frame, self.tree_stock = self._tree(
             tab, [("name", "Наименование"), ("unit", "Ед."), ("qty", "Остаток")],
-            widths=[(400, 400), (80, 80), (120, 120)])
+            widths=[400, 80, 120])
         frame.pack(fill="both", expand=True, pady=(0, 8))
         form = ttk.LabelFrame(tab, text="Приход на склад")
         form.pack(fill="x")
@@ -322,8 +321,9 @@ class App(tk.Tk):
         self.data["receipts"].append({"id": next_id(self.data), "item_id": item["id"],
                                       "qty": int(qty), "date": when.isoformat()})
         save_data(self.data)
-        self.stock_qty.set("")
-        self.stock_date.set(date.today().isoformat())
+        self.stock_qty.delete(0, "end")
+        self.stock_date.delete(0, "end")
+        self.stock_date.insert(0, date.today().isoformat())
         self.refresh_all()
         messagebox.showinfo("Учёт СИЗ",
                             f"Оприходовано {qty} {item['unit']} «{item['name']}».")
@@ -336,7 +336,7 @@ class App(tk.Tk):
         frame, self.tree_issues = self._tree(
             tab, [("emp", "Сотрудник"), ("item", "СИЗ"), ("qty", "Кол-во"),
                   ("date", "Выдано"), ("due", "Замена до"), ("state", "Статус")],
-            widths=[(200, 200), (200, 200), (70, 70), (110, 110), (110, 110), (140, 140)])
+            widths=[200, 200, 70, 110, 110, 140])
         frame.pack(fill="both", expand=True, pady=(0, 8))
         form = ttk.LabelFrame(tab, text="Оформить выдачу")
         form.pack(fill="x")
@@ -428,8 +428,9 @@ class App(tk.Tk):
                                     "date": when.isoformat(), "due": due.isoformat(),
                                     "returned": False})
         save_data(self.data)
-        self.issue_qty.set("")
-        self.issue_date.set(date.today().isoformat())
+        self.issue_qty.delete(0, "end")
+        self.issue_date.delete(0, "end")
+        self.issue_date.insert(0, date.today().isoformat())
         self.refresh_all()
         messagebox.showinfo("Учёт СИЗ",
                             f"Выдано {emp['fio']}: {item['name']} x{qty}.\n"
@@ -479,7 +480,7 @@ class App(tk.Tk):
         frame, self.tree_report = self._tree(
             tab, [("c1", "Информация"), ("c2", "Данные 1"), ("c3", "Данные 2"),
                   ("c4", "Данные 3")],
-            widths=[(280, 280), (200, 200), (160, 160), (140, 140)])
+            widths=[280, 200, 160, 140])
         frame.pack(fill="both", expand=True)
         return tab
 
