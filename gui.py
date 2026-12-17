@@ -509,7 +509,8 @@ class App(tk.Tk):
         self.item_form = form
         self.item_name_var = self._labeled_entry(form, "Наименование:")
         self.item_unit_var = self._labeled_entry(form, "Единица измерения:", "шт")
-        self.item_wh = tk.StringVar(value="")
+        self.item_qty = self._labeled_entry(form, "Количество (необязательно):")
+        self.item_wh = self._labeled_entry(form, "Склад (необязательно):")
         self.editing_item_id = None
         btns = ttk.Frame(tab)
         btns.pack(fill="x", pady=8)
@@ -534,9 +535,14 @@ class App(tk.Tk):
             cap = self.winfo_fpixels("5c")
         except tk.TclError:
             cap = 189
-        ids, qtys, units, whs = [], [], [], []
+        try:
+            floor = self.winfo_fpixels("2c")
+        except tk.TclError:
+            floor = 76
+        nums, ids, qtys, units, whs = [], [], [], [], []
         max_lines, name_w = 1, 0
-        for n, i in enumerate(self.data["items"]):
+        num = 0
+        for i in self.data["items"]:
             qty = self.data["stock"].get(str(i["id"]), 0)
             wh = i.get("wh", "")
             if query and query not in i["name"].lower() \
@@ -544,25 +550,27 @@ class App(tk.Tk):
                     and query not in str(qty) \
                     and query not in wh.lower():
                 continue
+            num += 1
             lines, w = self._wrap_text(i["name"], f, cap)
             shown = "\n".join(lines) if len(lines) > 1 else i["name"]
             max_lines = max(max_lines, len(lines))
             name_w = max(name_w, min(w + 20, cap))
-            tag = ("odd",) if n % 2 else ()
+            tag = ("odd",) if (num - 1) % 2 else ()
+            nums.append(num)
             ids.append(i["id"])
             qtys.append(qty)
             units.append(i["unit"])
             whs.append(wh)
             self.tree_items.insert("", "end", iid=str(i["id"]), tags=tag,
-                                   values=(i["id"], shown, qty, i["unit"], wh))
-        self._fit_column(self.tree_items, "id", "№", ids)
+                                   values=(num, shown, qty, i["unit"], wh))
+        self._fit_column(self.tree_items, "id", "№", nums)
         self._fit_column(self.tree_items, "qty", "Количество", qtys)
         self._fit_column(self.tree_items, "unit", "Единица\nизмерения", units)
         self._fit_column(self.tree_items, "wh", "Склад", whs)
         try:
-            if name_w:
-                self.tree_items.column("name", width=int(name_w),
-                                       minwidth=int(name_w), stretch=False)
+            width = int(max(name_w, floor))
+            self.tree_items.column("name", width=width,
+                                   minwidth=width, stretch=False)
         except tk.TclError:
             pass
         self._style.configure("Treeview",
@@ -571,12 +579,17 @@ class App(tk.Tk):
     def save_item(self):
         name = self.item_name_var.get().strip()
         unit = self.item_unit_var.get().strip()
+        qty_txt = self.item_qty.get().strip()
         wh = self.item_wh.get().strip()
         if not name:
             messagebox.showwarning("Учёт СИЗ", "Введите наименование СИЗ.")
             return
         if not unit:
             messagebox.showwarning("Учёт СИЗ", "Укажите единицу измерения.")
+            return
+        if qty_txt and (not qty_txt.isdigit() or int(qty_txt) < 0):
+            messagebox.showwarning("Учёт СИЗ",
+                                   "Количество — целое число (можно оставить пустым).")
             return
         if self.editing_item_id is not None:
             item = next((x for x in self.data["items"]
@@ -587,6 +600,8 @@ class App(tk.Tk):
             item["name"] = name
             item["unit"] = unit
             item["wh"] = wh
+            if qty_txt:
+                self.data["stock"][str(item["id"])] = int(qty_txt)
             save_data(self.data)
             self.reset_item_form()
             self.refresh_all()
@@ -594,6 +609,8 @@ class App(tk.Tk):
         item = {"id": next_id(self.data), "name": name, "unit": unit,
                 "wh": wh, "period_months": 12}
         self.data["items"].append(item)
+        if qty_txt:
+            self.data["stock"][str(item["id"])] = int(qty_txt)
         save_data(self.data)
         self.reset_item_form()
         self.refresh_all()
@@ -610,6 +627,7 @@ class App(tk.Tk):
         self.editing_item_id = item["id"]
         self.item_name_var.set(item["name"])
         self.item_unit_var.set(item["unit"])
+        self.item_qty.set(str(self.data["stock"].get(str(item["id"]), 0)))
         self.item_wh.set(item.get("wh", ""))
         self.item_form.config(text=f" Редактирование: {item['name']} ")
         self.item_save_btn.config(text="Сохранить изменения")
@@ -618,6 +636,7 @@ class App(tk.Tk):
         self.editing_item_id = None
         self.item_name_var.set("")
         self.item_unit_var.set("шт")
+        self.item_qty.set("")
         self.item_wh.set("")
         self.item_form.config(text=" Новое СИЗ ")
         self.item_save_btn.config(text="Добавить СИЗ")
