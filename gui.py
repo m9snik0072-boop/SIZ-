@@ -77,6 +77,22 @@ def next_id(data: dict) -> int:
     return nid
 
 
+def parse_qty(s):
+    """Число (можно дробное, запятая или точка) или None, если некорректно."""
+    s = (s or "").strip().replace(",", ".")
+    if not s:
+        return None
+    try:
+        v = float(s)
+    except ValueError:
+        return None
+    return round(v, 2) if v >= 0 else None
+
+
+def fmt_qty(v):
+    return f"{float(v):.2f}"
+
+
 def add_months(d: date, months: int) -> date:
     year = d.year + (d.month - 1 + months) // 12
     month = (d.month - 1 + months) % 12 + 1
@@ -528,7 +544,7 @@ class App(tk.Tk):
             wh = i.get("wh", "")
             if query and query not in i["name"].lower() \
                     and query not in (i.get("unit") or "").lower() \
-                    and query not in str(qty) \
+                    and query not in fmt_qty(qty) \
                     and query not in wh.lower():
                 continue
             num += 1
@@ -540,7 +556,7 @@ class App(tk.Tk):
             units.append(i["unit"])
             whs.append(wh)
             self.tree_items.insert("", "end", iid=str(i["id"]), tags=tag,
-                                   values=(num, i["name"], qty, i["unit"], wh))
+                                   values=(num, i["name"], fmt_qty(qty), i["unit"], wh))
         self._fit_column(self.tree_items, "id", "№", nums)
         self._fit_column(self.tree_items, "qty", "Количество", qtys)
         self._fit_column(self.tree_items, "unit", "Единица измерения", units)
@@ -567,9 +583,10 @@ class App(tk.Tk):
         if not unit:
             messagebox.showwarning("Учёт СИЗ", "Укажите единицу измерения.")
             return
-        if qty_txt and (not qty_txt.isdigit() or int(qty_txt) < 0):
+        qty = parse_qty(qty_txt)
+        if qty_txt and qty is None:
             messagebox.showwarning("Учёт СИЗ",
-                                   "Количество — целое число (можно оставить пустым).")
+                                   "Количество — число (можно оставить пустым).")
             return
         if self.editing_item_id is not None:
             item = next((x for x in self.data["items"]
@@ -580,7 +597,7 @@ class App(tk.Tk):
             item["name"] = name
             item["unit"] = unit
             item["wh"] = wh
-            self.data["stock"][str(item["id"])] = int(qty_txt) if qty_txt else 0
+            self.data["stock"][str(item["id"])] = qty if qty_txt else 0
             save_data(self.data)
             self.reset_item_form()
             self.refresh_all()
@@ -589,7 +606,7 @@ class App(tk.Tk):
                 "wh": wh, "period_months": 12}
         self.data["items"].append(item)
         if qty_txt:
-            self.data["stock"][str(item["id"])] = int(qty_txt)
+            self.data["stock"][str(item["id"])] = qty
         save_data(self.data)
         self.reset_item_form()
         self.refresh_all()
@@ -606,7 +623,7 @@ class App(tk.Tk):
         self.editing_item_id = item["id"]
         self.item_name_var.set(item["name"])
         self.item_unit_var.set(item["unit"])
-        self.item_qty.set(str(self.data["stock"].get(str(item["id"]), 0)))
+        self.item_qty.set(fmt_qty(self.data["stock"].get(str(item["id"]), 0)))
         self.item_wh.set(item.get("wh", ""))
         self.item_form.config(text=f" Редактирование: {item['name']} ")
         self.item_save_btn.config(text="Сохранить изменения")
@@ -785,7 +802,7 @@ class App(tk.Tk):
             tag = ("odd",) if n % 2 else ()
             self.tree_stock.insert("", "end", iid=str(i["id"]), tags=tag,
                                    values=(i["name"], i.get("sizes", ""),
-                                           i["unit"], qty))
+                                           i["unit"], fmt_qty(qty)))
             choices.append(f"№{i['id']} {i['name']} ({i['unit']})")
         self.stock_item["values"] = choices
         if choices and self.stock_item.current() == -1:
@@ -797,25 +814,26 @@ class App(tk.Tk):
             messagebox.showwarning("Учёт СИЗ", "Сначала добавьте СИЗ на вкладке «Номенклатура».")
             return
         item = self.data["items"][sel]
-        qty = (self.stock_qty.get() or "").strip()
-        if not qty.isdigit() or int(qty) < 1:
-            messagebox.showwarning("Учёт СИЗ", "Количество — целое число, не меньше 1.")
+        qty = parse_qty(self.stock_qty.get())
+        if qty is None or qty < 0.01:
+            messagebox.showwarning("Учёт СИЗ",
+                                   "Количество — число больше нуля (можно дробное, до 2 знаков).")
             return
         when = parse_date(self.stock_date.get())
         if when is None:
             messagebox.showwarning("Учёт СИЗ", "Дата в формате ГГГГ-ММ-ДД, например 2026-06-15.")
             return
         key = str(item["id"])
-        self.data["stock"][key] = self.data["stock"].get(key, 0) + int(qty)
+        self.data["stock"][key] = round(self.data["stock"].get(key, 0) + qty, 2)
         self.data["receipts"].append({"id": next_id(self.data), "item_id": item["id"],
-                                      "qty": int(qty), "date": when.isoformat()})
+                                      "qty": qty, "date": when.isoformat()})
         save_data(self.data)
         self.stock_qty.delete(0, "end")
         self.stock_date.delete(0, "end")
         self.stock_date.insert(0, date.today().isoformat())
         self.refresh_all()
         messagebox.showinfo("Учёт СИЗ",
-                            f"Оприходовано {qty} {item['unit']} «{item['name']}».")
+                            f"Оприходовано {fmt_qty(qty)} {item['unit']} «{item['name']}».")
 
     # ---------- выдача ----------
 
@@ -898,7 +916,7 @@ class App(tk.Tk):
                     f"из {len(self.data['items'])} позиций — в списке только они.")
         self.issue_filter_label.config(text=note)
         choices = [f"№{i['id']} {i['name']} — на складе: "
-                   f"{self.data['stock'].get(str(i['id']), 0)} {i['unit']}"
+                   f"{fmt_qty(self.data['stock'].get(str(i['id']), 0))} {i['unit']}"
                    for i in allowed]
         self.issue_item["values"] = choices
         if choices:
@@ -925,7 +943,7 @@ class App(tk.Tk):
             self.tree_issues.insert("", "end", iid=str(i["id"]), tags=(tag,),
                                     values=(self.employee_name(i["employee_id"]),
                                             self.item_name(i["item_id"]),
-                                            i.get("size", ""), i["qty"],
+                                            i.get("size", ""), fmt_qty(i["qty"]),
                                             i["date"], i.get("due", "?"), state))
         emp_choices = [e["fio"] for e in self.sorted_employees()]
         self.issue_emp["values"] = emp_choices
@@ -954,14 +972,14 @@ class App(tk.Tk):
                 "Добавьте нормы на вкладке «Нормы выдачи».")
             return
         item = allowed[item_sel]
-        qty = (self.issue_qty.get() or "").strip()
-        if not qty.isdigit() or int(qty) < 1:
-            messagebox.showwarning("Учёт СИЗ", "Количество — целое число, не меньше 1.")
+        qty = parse_qty(self.issue_qty.get())
+        if qty is None or qty < 0.01:
+            messagebox.showwarning("Учёт СИЗ",
+                                   "Количество — число больше нуля (можно дробное, до 2 знаков).")
             return
-        qty = int(qty)
         key = str(item["id"])
         available = self.data["stock"].get(key, 0)
-        if qty > available:
+        if qty > available + 1e-9:
             messagebox.showwarning("Учёт СИЗ",
                                    f"Недостаточно на складе: {available} {item['unit']}.\n"
                                    f"Оформите приход на вкладке «Склад».")
@@ -973,7 +991,7 @@ class App(tk.Tk):
         period = self.norm_period_for(emp.get("position", ""), item["id"]) \
             or item["period_months"]
         due = add_months(when, period)
-        self.data["stock"][key] = available - qty
+        self.data["stock"][key] = round(available - qty, 2)
         self.data["issues"].append({"id": next_id(self.data), "employee_id": emp["id"],
                                     "item_id": item["id"], "size": self.issue_size.get().strip(),
                                     "qty": qty,
@@ -986,7 +1004,7 @@ class App(tk.Tk):
         self.issue_date.insert(0, date.today().isoformat())
         self.refresh_all()
         messagebox.showinfo("Учёт СИЗ",
-                            f"Выдано {emp['fio']}: {item['name']} x{qty}.\n"
+                            f"Выдано {emp['fio']}: {item['name']} x{fmt_qty(qty)}.\n"
                             f"Следующая выдача (замена) не позднее {due.isoformat()}.")
 
     def do_return(self):
@@ -1005,10 +1023,10 @@ class App(tk.Tk):
                 "Учёт СИЗ",
                 f"Оформить возврат на склад:\n"
                 f"{self.employee_name(rec['employee_id'])} — "
-                f"{self.item_name(rec['item_id'])}{size} x{rec['qty']}?"):
+                f"{self.item_name(rec['item_id'])}{size} x{fmt_qty(rec['qty'])}?"):
             return
         key = str(rec["item_id"])
-        self.data["stock"][key] = self.data["stock"].get(key, 0) + rec["qty"]
+        self.data["stock"][key] = round(self.data["stock"].get(key, 0) + rec["qty"], 2)
         rec["returned"] = True
         rec["return_date"] = date.today().isoformat()
         save_data(self.data)
@@ -1063,7 +1081,7 @@ class App(tk.Tk):
             note = "нет в наличии" if qty == 0 else ""
             self.tree_report.insert("", "end",
                                     values=(i["name"], i.get("sizes", ""),
-                                            f"{qty} {i['unit']}", note))
+                                            f"{fmt_qty(qty)} {i['unit']}", note))
 
     def report_norms(self):
         self._report_header([("c1", "Должность"), ("c2", "СИЗ"),
@@ -1098,11 +1116,11 @@ class App(tk.Tk):
             siz = self.item_name(i["item_id"]) + (f" ({size})" if size else "")
             emp = self.employee_name(i["employee_id"])
             if due < today:
-                rows.append((due, f"ПРОСРОЧЕНО с {i['due']}", "overdue", emp, siz, i["qty"]))
+                rows.append((due, f"ПРОСРОЧЕНО с {i['due']}", "overdue", emp, siz, fmt_qty(i["qty"])))
             elif due <= soon:
-                rows.append((due, f"заменить до {i['due']}", "soon", emp, siz, i["qty"]))
+                rows.append((due, f"заменить до {i['due']}", "soon", emp, siz, fmt_qty(i["qty"])))
             else:
-                rows.append((due, f"срок {i['due']}", "", emp, siz, i["qty"]))
+                rows.append((due, f"срок {i['due']}", "", emp, siz, fmt_qty(i["qty"])))
         if not rows:
             self.tree_report.insert("", "end", values=("Активных выдач нет.", "", "", ""))
             return
@@ -1134,7 +1152,7 @@ class App(tk.Tk):
                      if i.get("returned") else "на руках")
             self.tree_report.insert("", "end",
                                     values=(i["date"], item,
-                                            f"x{i['qty']}, до {i.get('due', '?')}", state))
+                                            f"x{fmt_qty(i['qty'])}, до {i.get('due', '?')}", state))
 
     def export_csv(self):
         children = self.tree_report.get_children()
@@ -1273,9 +1291,9 @@ class App(tk.Tk):
                     "wh": _cell(row, wh_i),
                     "period_months": int(period) if period.isdigit() and int(period) > 0 else 12}
             self.data["items"].append(item)
-            qty = _cell(row, qty_i).strip()
-            if qty.isdigit() and int(qty) > 0:
-                self.data["stock"][str(item["id"])] = int(qty)
+            qty = parse_qty(_cell(row, qty_i))
+            if qty is not None and qty > 0:
+                self.data["stock"][str(item["id"])] = qty
             stats["items"] += 1
 
     def _import_norms(self, headers, rows, stats):
