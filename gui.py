@@ -196,6 +196,7 @@ class App(tk.Tk):
 
     def _setup_style(self):
         style = ttk.Style(self)
+        self._style = style
         try:
             style.theme_use("clam")
         except tk.TclError:
@@ -377,6 +378,25 @@ class App(tk.Tk):
         except tk.TclError:
             pass
 
+    @staticmethod
+    def _wrap_text(text, font, cap):
+        """Разбивает текст на строки не шире cap. Возвращает (строки, самая широкая)."""
+        words = str(text).split()
+        if not words:
+            return [""], 0
+        lines, cur, widest = [], "", 0
+        for w in words:
+            cand = f"{cur} {w}".strip()
+            if cur and font.measure(cand) > cap:
+                widest = max(widest, font.measure(cur))
+                lines.append(cur)
+                cur = w
+            else:
+                cur = cand
+        widest = max(widest, font.measure(cur))
+        lines.append(cur)
+        return lines, widest
+
     def save_employee(self):
         fio = self.emp_fio.get().strip()
         tabn = self.emp_tab.get().strip()
@@ -477,75 +497,117 @@ class App(tk.Tk):
             side="left", fill="x", expand=True)
         frame, self.tree_items = self._tree(
             tab, [("id", "№"), ("name", "Наименование"),
-                  ("unit", "Ед."), ("stock", "Склад")],
-            widths=[60, 420, 60, 120])
+                  ("qty", "Количество"), ("unit", "Ед.")],
+            widths=[60, 420, 110, 60])
         frame.pack(fill="both", expand=True, pady=(0, 10))
         form = ttk.LabelFrame(tab, text=" Новое СИЗ ")
         form.pack(fill="x")
+        self.item_form = form
         self.item_name_var = self._labeled_entry(form, "Наименование:")
         self.item_unit_var = self._labeled_entry(form, "Единица измерения:", "шт")
-        self.item_period = self._labeled_entry(form, "Срок носки, месяцев:")
-        self.item_qty = self._labeled_entry(
-            form, "Количество на складе (приход):")
+        self.editing_item_id = None
         btns = ttk.Frame(tab)
         btns.pack(fill="x", pady=8)
-        ttk.Button(btns, text="Добавить СИЗ", style="Accent.TButton",
-                   command=self.add_item).pack(side="left", padx=(0, 8))
+        self.item_save_btn = ttk.Button(btns, text="Добавить СИЗ",
+                                        style="Accent.TButton",
+                                        command=self.save_item)
+        self.item_save_btn.pack(side="left", padx=(0, 8))
+        ttk.Button(btns, text="Редактировать выбранное",
+                   command=self.start_edit_item).pack(side="left", padx=(0, 8))
         ttk.Button(btns, text="Удалить выбранное", style="Danger.TButton",
                    command=self.del_item).pack(side="left")
         ttk.Button(btns, text="Импорт из Excel/CSV", style="Accent.TButton",
                    command=self.import_tables).pack(side="right")
+        self.tree_items.bind("<Double-1>", lambda e: self.start_edit_item())
         return tab
 
     def refresh_items(self):
         self.tree_items.delete(*self.tree_items.get_children())
         query = self.item_search.get().strip().lower()
-        ids, units = [], []
+        f = tkfont.Font(font=("Segoe UI", 10))
+        try:
+            cap = self.winfo_fpixels("15c")
+        except tk.TclError:
+            cap = 567
+        ids, qtys, units = [], [], []
+        max_lines, name_w = 1, 0
         for n, i in enumerate(self.data["items"]):
             qty = self.data["stock"].get(str(i["id"]), 0)
             if query and query not in i["name"].lower() \
                     and query not in (i.get("unit") or "").lower() \
                     and query not in str(qty):
                 continue
+            lines, w = self._wrap_text(i["name"], f, cap)
+            shown = "\n".join(lines) if len(lines) > 1 else i["name"]
+            max_lines = max(max_lines, len(lines))
+            name_w = max(name_w, min(w + 20, cap))
             tag = ("odd",) if n % 2 else ()
             ids.append(i["id"])
+            qtys.append(qty)
             units.append(i["unit"])
             self.tree_items.insert("", "end", iid=str(i["id"]), tags=tag,
-                                   values=(i["id"], i["name"], i["unit"], qty))
+                                   values=(i["id"], shown, qty, i["unit"]))
         self._fit_column(self.tree_items, "id", "№", ids)
+        self._fit_column(self.tree_items, "qty", "Количество", qtys)
         self._fit_column(self.tree_items, "unit", "Ед.", units)
+        try:
+            if name_w:
+                self.tree_items.column("name", width=int(name_w),
+                                       minwidth=int(name_w), stretch=False)
+        except tk.TclError:
+            pass
+        self._style.configure("Treeview",
+                              rowheight=27 if max_lines == 1 else 27 * max_lines + 4)
 
-    def add_item(self):
+    def save_item(self):
         name = self.item_name_var.get().strip()
+        unit = self.item_unit_var.get().strip()
         if not name:
             messagebox.showwarning("Учёт СИЗ", "Введите наименование СИЗ.")
             return
-        period = (self.item_period.get() or "").strip()
-        if not period.isdigit() or int(period) < 1:
-            messagebox.showwarning("Учёт СИЗ", "Срок носки — целое число месяцев, не меньше 1.")
+        if not unit:
+            messagebox.showwarning("Учёт СИЗ", "Укажите единицу измерения.")
             return
-        qty = (self.item_qty.get() or "").strip()
-        if not qty.isdigit():
-            messagebox.showwarning(
-                "Учёт СИЗ",
-                "Укажите количество на складе (целое число, можно 0).")
+        if self.editing_item_id is not None:
+            item = next((x for x in self.data["items"]
+                         if x["id"] == self.editing_item_id), None)
+            if item is None:
+                self.reset_item_form()
+                return
+            item["name"] = name
+            item["unit"] = unit
+            save_data(self.data)
+            self.reset_item_form()
+            self.refresh_all()
             return
-        item = {"id": next_id(self.data), "name": name,
-                "unit": self.item_unit_var.get().strip() or "шт",
-                "period_months": int(period)}
+        item = {"id": next_id(self.data), "name": name, "unit": unit,
+                "period_months": 12}
         self.data["items"].append(item)
-        qty = int(qty)
-        if qty > 0:
-            self.data["stock"][str(item["id"])] = qty
-            self.data["receipts"].append({"id": next_id(self.data),
-                                          "item_id": item["id"], "qty": qty,
-                                          "date": date.today().isoformat()})
         save_data(self.data)
+        self.reset_item_form()
+        self.refresh_all()
+
+    def start_edit_item(self):
+        sel = self.tree_items.selection()
+        if not sel:
+            messagebox.showwarning("Учёт СИЗ",
+                                   "Выберите СИЗ в списке (или дважды кликните по строке).")
+            return
+        item = next((x for x in self.data["items"] if x["id"] == int(sel[0])), None)
+        if not item:
+            return
+        self.editing_item_id = item["id"]
+        self.item_name_var.set(item["name"])
+        self.item_unit_var.set(item["unit"])
+        self.item_form.config(text=f" Редактирование: {item['name']} ")
+        self.item_save_btn.config(text="Сохранить изменения")
+
+    def reset_item_form(self):
+        self.editing_item_id = None
         self.item_name_var.set("")
         self.item_unit_var.set("шт")
-        self.item_period.set("")
-        self.item_qty.set("")
-        self.refresh_all()
+        self.item_form.config(text=" Новое СИЗ ")
+        self.item_save_btn.config(text="Добавить СИЗ")
 
     def del_item(self):
         sel = self.tree_items.selection()
