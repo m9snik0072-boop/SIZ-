@@ -498,7 +498,7 @@ class App(tk.Tk):
 
     def _norms_tab(self, nb):
         tab = ttk.Frame(nb)
-        nb.add(tab, text="  Нормы выдаhti  ")
+        nb.add(tab, text="  Нормы выдачи  ")
         frame, self.tree_norms = self._tree(
             tab, [("pos", "Должность"), ("item", "СИЗ"),
                   ("period", "Срок носки, мес")],
