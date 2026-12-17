@@ -1198,7 +1198,7 @@ class App(tk.Tk):
                 "Учёт СИЗ",
                 "Не удалось распознать таблицы.\n\nОжидаемые заголовки:\n"
                 "• Сотрудники: ФИО, Таб. №, Должность, Подразделение\n"
-                "• Номенклатура: Наименование, Размеры, Ед., Срок носки\n"
+                "• Номенклатура: Наименование, Ед., Количество, Склад\n"
                 "• Нормы: Должность, СИЗ, Срок носки\n\n"
                 "(в Excel каждый тип — на отдельном листе)")
             return
@@ -1255,6 +1255,8 @@ class App(tk.Tk):
         sizes_i = _col(headers, "размер", "рост")
         unit_i = _col(headers, "ед", "единиц")
         period_i = _col(headers, "срок")
+        wh_i = _col(headers, "склад")
+        qty_i = _col(headers, "количеств", "остаток")
         known = {i["name"].strip().lower() for i in self.data["items"]}
         for row in rows[1:]:
             name = _cell(row, name_i)
@@ -1265,11 +1267,15 @@ class App(tk.Tk):
                 continue
             known.add(name.lower())
             period = _cell(row, period_i).replace(",", ".").split(".")[0]
-            self.data["items"].append({
-                "id": next_id(self.data), "name": name,
-                "sizes": _cell(row, sizes_i),
-                "unit": _cell(row, unit_i) or "шт",
-                "period_months": int(period) if period.isdigit() and int(period) > 0 else 12})
+            item = {"id": next_id(self.data), "name": name,
+                    "sizes": _cell(row, sizes_i),
+                    "unit": _cell(row, unit_i) or "шт",
+                    "wh": _cell(row, wh_i),
+                    "period_months": int(period) if period.isdigit() and int(period) > 0 else 12}
+            self.data["items"].append(item)
+            qty = _cell(row, qty_i).strip()
+            if qty.isdigit() and int(qty) > 0:
+                self.data["stock"][str(item["id"])] = int(qty)
             stats["items"] += 1
 
     def _import_norms(self, headers, rows, stats):
