@@ -468,20 +468,25 @@ class App(tk.Tk):
     def _items_tab(self, nb):
         tab = ttk.Frame(nb)
         nb.add(tab, text="  Номенклатура СИЗ  ")
+        search_row = ttk.Frame(tab)
+        search_row.pack(fill="x", pady=(0, 6))
+        ttk.Label(search_row, text="Поиск:", font=("Segoe UI", 10, "bold")).pack(side="left", padx=(0, 8))
+        self.item_search = tk.StringVar()
+        self.item_search.trace_add("write", lambda *a: self.refresh_items())
+        ttk.Entry(search_row, textvariable=self.item_search).pack(
+            side="left", fill="x", expand=True)
         frame, self.tree_items = self._tree(
-            tab, [("id", "№"), ("name", "Наименование"), ("sizes", "Размеры"),
-                  ("unit", "Ед."), ("period", "Срок носки, мес"),
-                  ("stock", "На складе")],
-            widths=[50, 240, 160, 50, 110, 100])
+            tab, [("id", "№"), ("name", "Наименование"),
+                  ("unit", "Ед."), ("stock", "Склад")],
+            widths=[60, 420, 60, 120])
         frame.pack(fill="both", expand=True, pady=(0, 10))
         form = ttk.LabelFrame(tab, text=" Новое СИЗ ")
         form.pack(fill="x")
         self.item_name_var = self._labeled_entry(form, "Наименование:")
-        self.item_sizes = self._labeled_entry(
-            form, "Размеры/ростовки (через запятую):",
-            "например: 42, 44, 46-48")
         self.item_unit_var = self._labeled_entry(form, "Единица измерения:", "шт")
         self.item_period = self._labeled_entry(form, "Срок носки, месяцев:")
+        self.item_qty = self._labeled_entry(
+            form, "Количество на складе (приход):")
         btns = ttk.Frame(tab)
         btns.pack(fill="x", pady=8)
         ttk.Button(btns, text="Добавить СИЗ", style="Accent.TButton",
@@ -494,12 +499,21 @@ class App(tk.Tk):
 
     def refresh_items(self):
         self.tree_items.delete(*self.tree_items.get_children())
+        query = self.item_search.get().strip().lower()
+        ids, units = [], []
         for n, i in enumerate(self.data["items"]):
+            qty = self.data["stock"].get(str(i["id"]), 0)
+            if query and query not in i["name"].lower() \
+                    and query not in (i.get("unit") or "").lower() \
+                    and query not in str(qty):
+                continue
             tag = ("odd",) if n % 2 else ()
+            ids.append(i["id"])
+            units.append(i["unit"])
             self.tree_items.insert("", "end", iid=str(i["id"]), tags=tag,
-                                   values=(i["id"], i["name"], i.get("sizes", ""),
-                                           i["unit"], i["period_months"],
-                                           self.data["stock"].get(str(i["id"]), 0)))
+                                   values=(i["id"], i["name"], i["unit"], qty))
+        self._fit_column(self.tree_items, "id", "№", ids)
+        self._fit_column(self.tree_items, "unit", "Ед.", units)
 
     def add_item(self):
         name = self.item_name_var.get().strip()
@@ -510,15 +524,27 @@ class App(tk.Tk):
         if not period.isdigit() or int(period) < 1:
             messagebox.showwarning("Учёт СИЗ", "Срок носки — целое число месяцев, не меньше 1.")
             return
+        qty = (self.item_qty.get() or "").strip()
+        if not qty.isdigit():
+            messagebox.showwarning(
+                "Учёт СИЗ",
+                "Укажите количество на складе (целое число, можно 0).")
+            return
         item = {"id": next_id(self.data), "name": name,
-                "sizes": self.item_sizes.get().strip(),
                 "unit": self.item_unit_var.get().strip() or "шт",
                 "period_months": int(period)}
         self.data["items"].append(item)
+        qty = int(qty)
+        if qty > 0:
+            self.data["stock"][str(item["id"])] = qty
+            self.data["receipts"].append({"id": next_id(self.data),
+                                          "item_id": item["id"], "qty": qty,
+                                          "date": date.today().isoformat()})
         save_data(self.data)
         self.item_name_var.set("")
-        self.item_sizes.set("")
+        self.item_unit_var.set("шт")
         self.item_period.set("")
+        self.item_qty.set("")
         self.refresh_all()
 
     def del_item(self):
