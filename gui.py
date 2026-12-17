@@ -266,6 +266,9 @@ class App(tk.Tk):
                 out.append(p)
         return out
 
+    def sorted_employees(self):
+        return sorted(self.data["employees"], key=lambda x: x["fio"].lower())
+
     def refresh_all(self):
         self.refresh_employees()
         self.refresh_items()
@@ -306,10 +309,17 @@ class App(tk.Tk):
     def _employees_tab(self, nb):
         tab = ttk.Frame(nb)
         nb.add(tab, text="  Сотрудники  ")
-        frame, self.tree_emp = self._tree(tab, [("id", "№"), ("fio", "ФИО"),
+        search_row = ttk.Frame(tab)
+        search_row.pack(fill="x", pady=(0, 6))
+        ttk.Label(search_row, text="Поиск:", font=("Segoe UI", 10, "bold")).pack(side="left", padx=(0, 8))
+        self.emp_search = tk.StringVar()
+        self.emp_search.trace_add("write", lambda *a: self.refresh_employees())
+        ttk.Entry(search_row, textvariable=self.emp_search).pack(
+            side="left", fill="x", expand=True)
+        frame, self.tree_emp = self._tree(tab, [("fio", "ФИО"),
                                                 ("pos", "Должность"),
                                                 ("dep", "Подразделение")],
-                                          widths=[50, 320, 230, 230])
+                                          widths=[340, 240, 240])
         frame.pack(fill="both", expand=True, pady=(0, 10))
         self.emp_form = ttk.LabelFrame(tab, text=" Новый сотрудник ")
         self.emp_form.pack(fill="x")
@@ -334,20 +344,32 @@ class App(tk.Tk):
 
     def refresh_employees(self):
         self.tree_emp.delete(*self.tree_emp.get_children())
-        for n, e in enumerate(self.data["employees"]):
+        query = self.emp_search.get().strip().lower()
+        for n, e in enumerate(sorted(self.data["employees"],
+                                     key=lambda x: x["fio"].lower())):
+            if query and query not in e["fio"].lower() \
+                    and query not in (e.get("position") or "").lower() \
+                    and query not in (e.get("dep") or "").lower():
+                continue
             tag = ("odd",) if n % 2 else ()
             self.tree_emp.insert("", "end", iid=str(e["id"]), tags=tag,
-                                 values=(e["id"], e["fio"], e.get("position", ""),
+                                 values=(e["fio"], e.get("position", ""),
                                          e.get("dep", "")))
 
     def save_employee(self):
         fio = self.emp_fio.get().strip()
+        pos = self.emp_pos.get().strip()
+        dep = self.emp_dep.get().strip()
         if not fio:
             messagebox.showwarning("Учёт СИЗ", "Введите ФИО.")
             return
-        fields = {"fio": fio,
-                  "position": self.emp_pos.get().strip(),
-                  "dep": self.emp_dep.get().strip()}
+        if not pos:
+            messagebox.showwarning("Учёт СИЗ", "Укажите должность — она нужна для норм выдачи.")
+            return
+        if not dep:
+            messagebox.showwarning("Учёт СИЗ", "Укажите подразделение.")
+            return
+        fields = {"fio": fio, "position": pos, "dep": dep}
         if self.editing_emp_id is not None:
             emp = next((x for x in self.data["employees"]
                         if x["id"] == self.editing_emp_id), None)
@@ -724,20 +746,22 @@ class App(tk.Tk):
         self.issue_size.set("")
 
     def _issue_allowed_items(self):
+        emps = self.sorted_employees()
         sel = self.issue_emp.current()
         pos = ""
-        if 0 <= sel < len(self.data["employees"]):
-            pos = self.data["employees"][sel].get("position", "")
+        if 0 <= sel < len(emps):
+            pos = emps[sel].get("position", "")
         ids = self.norm_items_for(pos)
         if ids is None:
             return self.data["items"]
         return [i for i in self.data["items"] if i["id"] in ids]
 
     def update_issue_filter(self):
+        emps = self.sorted_employees()
         sel = self.issue_emp.current()
         pos = ""
-        if 0 <= sel < len(self.data["employees"]):
-            pos = self.data["employees"][sel].get("position", "")
+        if 0 <= sel < len(emps):
+            pos = emps[sel].get("position", "")
         allowed = self._issue_allowed_items()
         if self.norm_items_for(pos) is None:
             note = (f"Должность: {pos or '—'}. Нормы для должности не заданы — "
@@ -776,7 +800,7 @@ class App(tk.Tk):
                                             self.item_name(i["item_id"]),
                                             i.get("size", ""), i["qty"],
                                             i["date"], i.get("due", "?"), state))
-        emp_choices = [f"№{e['id']} {e['fio']}" for e in self.data["employees"]]
+        emp_choices = [e["fio"] for e in self.sorted_employees()]
         self.issue_emp["values"] = emp_choices
         if emp_choices and self.issue_emp.current() == -1:
             self.issue_emp.current(0)
@@ -793,7 +817,7 @@ class App(tk.Tk):
         if emp_sel < 0:
             messagebox.showwarning("Учёт СИЗ", "Выберите сотрудника.")
             return
-        emp = self.data["employees"][emp_sel]
+        emp = self.sorted_employees()[emp_sel]
         allowed = self._issue_allowed_items()
         item_sel = self.issue_item.current()
         if item_sel < 0 or not allowed:
@@ -892,7 +916,8 @@ class App(tk.Tk):
         return tab
 
     def refresh_reports(self):
-        choices = [f"№{e['id']} {e['fio']}" for e in self.data["employees"]]
+        choices = [e["fio"] for e in
+                   sorted(self.data["employees"], key=lambda x: x["fio"].lower())]
         self.report_emp["values"] = choices
         if choices and self.report_emp.current() == -1:
             self.report_emp.current(0)
@@ -959,11 +984,12 @@ class App(tk.Tk):
                                     values=(status, emp, siz, f"x{qty}"))
 
     def report_employee(self):
+        emps = self.sorted_employees()
         sel = self.report_emp.current()
-        if sel < 0 or not self.data["employees"]:
+        if sel < 0 or not emps:
             messagebox.showwarning("Учёт СИЗ", "Выберите сотрудника в списке.")
             return
-        emp = self.data["employees"][sel]
+        emp = emps[sel]
         rows = [i for i in self.data["issues"] if i["employee_id"] == emp["id"]]
         self._report_header([("c1", "Дата выдачи"), ("c2", "СИЗ"),
                              ("c3", "Замена до"), ("c4", "Состояние")])
