@@ -2,8 +2,9 @@
 # -*- coding: utf-8 -*-
 """Автоматизация учёта СИЗ — оконная программа (tkinter).
 
-Те же данные, что и в консольной версии: файл siz_data.json рядом
-с программой. Управление мышью: вкладки, кнопки, таблицы.
+Данные: файл siz_data.json рядом с программой. Вкладки: сотрудники,
+номенклатура, нормы выдачи по должностям, склад, выдача и возврат, отчёты.
+Импорт сотрудников, СИЗ и норм из Excel (.xlsx) или CSV.
 
 Запуск:  python3 gui.py
 Сборка exe:  py -m PyInstaller --onefile --windowed --name SIZ gui.py
@@ -16,6 +17,11 @@ import sys
 import tkinter as tk
 from datetime import date, timedelta
 from tkinter import filedialog, messagebox, ttk
+
+try:
+    import openpyxl
+except ImportError:
+    openpyxl = None
 
 if getattr(sys, "frozen", False):
     DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(sys.executable)),
@@ -30,6 +36,9 @@ ACCENT = "#2563eb"
 ACCENT_DARK = "#1d4ed8"
 TAB_BG = "#e2e8f0"
 HEAD_BG = "#dbe4f0"
+OK_BG = "#dcfce7"
+WARN_BG = "#fff2cc"
+BAD_BG = "#ffd9d9"
 
 
 # ------------------------------ хранение данных ------------------------------
@@ -38,11 +47,20 @@ def load_data() -> dict:
     if os.path.exists(DATA_FILE):
         try:
             with open(DATA_FILE, encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
         except (json.JSONDecodeError, OSError) as e:
             messagebox.showerror("Ошибка", f"Не удалось прочитать {DATA_FILE}:\n{e}")
-    return {"next_id": 1, "employees": [], "items": [],
-            "stock": {}, "receipts": [], "issues": []}
+            data = {}
+    else:
+        data = {}
+    data.setdefault("next_id", 1)
+    data.setdefault("employees", [])
+    data.setdefault("items", [])
+    data.setdefault("norms", [])
+    data.setdefault("stock", {})
+    data.setdefault("receipts", [])
+    data.setdefault("issues", [])
+    return data
 
 
 def save_data(data: dict) -> None:
@@ -76,14 +94,81 @@ def parse_date(s: str):
         return None
 
 
+# ------------------------------ импорт таблиц ------------------------------
+
+def _h(v):
+    return ("" if v is None else str(v)).strip().lower()
+
+
+def _col(headers, *keys):
+    for i, h in enumerate(headers):
+        hl = _h(h)
+        if any(k in hl for k in keys):
+            return i
+    return None
+
+
+def _cell(row, i):
+    if i is None or i >= len(row):
+        return ""
+    v = row[i]
+    return "" if v is None else str(v).strip()
+
+
+def _read_tables(path):
+    """Читает файл в список таблиц (имя, строки). Первая строка — заголовки."""
+    tables = []
+    if path.lower().endswith(".csv"):
+        text = None
+        for enc in ("utf-8-sig", "cp1251"):
+            try:
+                text = open(path, encoding=enc).read()
+                break
+            except UnicodeDecodeError:
+                continue
+        if text is None:
+            raise RuntimeError("Не удалось определить кодировку CSV-файла.")
+        lines = [ln for ln in text.splitlines() if ln.strip()]
+        if not lines:
+            return tables
+        delim = ";" if lines[0].count(";") >= lines[0].count(",") else ","
+        tables.append(("CSV", list(csv.reader(lines, delimiter=delim))))
+        return tables
+    if openpyxl is None:
+        raise RuntimeError(
+            "Для чтения Excel установите модуль openpyxl:\n\n"
+            "pip install openpyxl\n\n"
+            "(после установки пересоберите exe). Либо сохраните таблицу в CSV.")
+    wb = openpyxl.load_workbook(path, data_only=True, read_only=True)
+    for ws in wb.worksheets:
+        rows = [list(r) for r in ws.iter_rows(values_only=True)
+                if any(c is not None and str(c).strip() for c in r)]
+        if rows:
+            tables.append((ws.title, rows))
+    return tables
+
+
+def _classify(headers):
+    pos = _col(headers, "должност")
+    name = _col(headers, "наименован", "сиз", "средство")
+    fio = _col(headers, "фио", "ф.и.о", "сотрудник")
+    if pos is not None and name is not None:
+        return "norms"
+    if fio is not None:
+        return "employees"
+    if name is not None:
+        return "items"
+    return None
+
+
 # -------------------------------- приложение --------------------------------
 
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title("Учёт СИЗ")
-        self.geometry("980x600")
-        self.minsize(860, 520)
+        self.geometry("1020x640")
+        self.minsize(900, 560)
         self.configure(bg=BG)
         self._setup_style()
         self.data = load_data()
@@ -94,7 +179,7 @@ class App(tk.Tk):
         tk.Label(header, text="УЧЁТ СИЗ",
                  bg=HEADER_BG, fg="white",
                  font=("Segoe UI", 14, "bold")).pack(side="left", padx=(16, 8))
-        tk.Label(header, text="средства индивидуальной защиты: склад, выдача, сроки носки",
+        tk.Label(header, text="склад, выдача по нормам должности, сроки носки",
                  bg=HEADER_BG, fg="#c7d5f0",
                  font=("Segoe UI", 10)).pack(side="left")
 
@@ -102,6 +187,7 @@ class App(tk.Tk):
         nb.pack(fill="both", expand=True, padx=10, pady=10)
         self.tab_emp = self._employees_tab(nb)
         self.tab_items = self._items_tab(nb)
+        self.tab_norms = self._norms_tab(nb)
         self.tab_stock = self._stock_tab(nb)
         self.tab_issue = self._issue_tab(nb)
         self.tab_reports = self._reports_tab(nb)
@@ -150,9 +236,40 @@ class App(tk.Tk):
         i = self.item(item_id)
         return i["name"] if i else f"№{item_id}"
 
+    def norm_period_for(self, position, item_id):
+        pos = (position or "").strip().lower()
+        for n in self.data["norms"]:
+            if n["item_id"] == item_id and (n.get("position") or "").strip().lower() == pos:
+                return n.get("period_months")
+        return None
+
+    def norm_items_for(self, position):
+        """id СИЗ по нормам должности; None — если норм для должности нет."""
+        pos = (position or "").strip().lower()
+        if not pos:
+            return None
+        ids = {n["item_id"] for n in self.data["norms"]
+               if (n.get("position") or "").strip().lower() == pos}
+        return ids or None
+
+    def positions(self):
+        seen, out = set(), []
+        for e in self.data["employees"]:
+            p = (e.get("position") or "").strip()
+            if p and p.lower() not in seen:
+                seen.add(p.lower())
+                out.append(p)
+        for n in self.data["norms"]:
+            p = (n.get("position") or "").strip()
+            if p and p.lower() not in seen:
+                seen.add(p.lower())
+                out.append(p)
+        return out
+
     def refresh_all(self):
         self.refresh_employees()
         self.refresh_items()
+        self.refresh_norms()
         self.refresh_stock()
         self.refresh_issues()
         self.refresh_reports()
@@ -170,8 +287,9 @@ class App(tk.Tk):
         tree.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
         tree.tag_configure("odd", background="#f4f7fc")
-        tree.tag_configure("overdue", background="#ffd9d9")
-        tree.tag_configure("soon", background="#fff2cc")
+        tree.tag_configure("overdue", background=BAD_BG)
+        tree.tag_configure("soon", background=WARN_BG)
+        tree.tag_configure("norm", background=OK_BG)
         return frame, tree
 
     @staticmethod
@@ -202,6 +320,8 @@ class App(tk.Tk):
                    command=self.add_employee).pack(side="left", padx=(0, 8))
         ttk.Button(btns, text="Удалить выбранного", style="Danger.TButton",
                    command=self.del_employee).pack(side="left")
+        ttk.Button(btns, text="Импорт из Excel/CSV", style="Accent.TButton",
+                   command=self.import_tables).pack(side="right")
         return tab
 
     def refresh_employees(self):
@@ -269,6 +389,8 @@ class App(tk.Tk):
                    command=self.add_item).pack(side="left", padx=(0, 8))
         ttk.Button(btns, text="Удалить выбранное", style="Danger.TButton",
                    command=self.del_item).pack(side="left")
+        ttk.Button(btns, text="Импорт из Excel/CSV", style="Accent.TButton",
+                   command=self.import_tables).pack(side="right")
         return tab
 
     def refresh_items(self):
@@ -319,6 +441,109 @@ class App(tk.Tk):
             return
         self.data["items"].remove(item)
         self.data["stock"].pop(str(item_id), None)
+        self.data["norms"] = [n for n in self.data["norms"] if n["item_id"] != item_id]
+        save_data(self.data)
+        self.refresh_all()
+
+    # ---------- нормы выдачи ----------
+
+    def _norms_tab(self, nb):
+        tab = ttk.Frame(nb)
+        nb.add(tab, text="  Нормы выдачи  ")
+        frame, self.tree_norms = self._tree(
+            tab, [("pos", "Должность"), ("item", "СИЗ"),
+                  ("period", "Срок носки, мес")],
+            widths=[260, 400, 180])
+        frame.pack(fill="both", expand=True, pady=(0, 10))
+        form = ttk.LabelFrame(tab, text=" Добавить норму (что положено должности) ")
+        form.pack(fill="x")
+        row1 = ttk.Frame(form)
+        row1.pack(fill="x", pady=3)
+        ttk.Label(row1, text="Должность:", width=24).pack(side="left")
+        self.norm_pos = ttk.Combobox(row1)
+        self.norm_pos.pack(side="left", fill="x", expand=True)
+        row2 = ttk.Frame(form)
+        row2.pack(fill="x", pady=3)
+        ttk.Label(row2, text="СИЗ:", width=24).pack(side="left")
+        self.norm_item = ttk.Combobox(row2, state="readonly")
+        self.norm_item.pack(side="left", fill="x", expand=True)
+        row3 = ttk.Frame(form)
+        row3.pack(fill="x", pady=3)
+        ttk.Label(row3, text="Свой срок носки, мес:", width=24).pack(side="left")
+        self.norm_period = ttk.Entry(row3, width=10)
+        self.norm_period.pack(side="left")
+        ttk.Label(row3, text=" (необязательно; иначе срок из номенклатуры)").pack(side="left")
+        btns = ttk.Frame(tab)
+        btns.pack(fill="x", pady=8)
+        ttk.Button(btns, text="Добавить норму", style="Accent.TButton",
+                   command=self.add_norm).pack(side="left", padx=(0, 8))
+        ttk.Button(btns, text="Удалить выбранную", style="Danger.TButton",
+                   command=self.del_norm).pack(side="left")
+        ttk.Button(btns, text="Импорт из Excel/CSV", style="Accent.TButton",
+                   command=self.import_tables).pack(side="right")
+        return tab
+
+    def refresh_norms(self):
+        self.tree_norms.delete(*self.tree_norms.get_children())
+        for n, norm in enumerate(self.data["norms"]):
+            item = self.item(norm["item_id"])
+            period = norm.get("period_months")
+            if period:
+                period_text = str(period)
+            elif item:
+                period_text = f"по номенклатуре ({item['period_months']})"
+            else:
+                period_text = "—"
+            tag = ("odd",) if n % 2 else ()
+            self.tree_norms.insert("", "end", iid=str(norm["id"]), tags=tag,
+                                   values=(norm.get("position", ""),
+                                           self.item_name(norm["item_id"]),
+                                           period_text))
+        self.norm_pos["values"] = self.positions()
+        item_choices = [f"№{i['id']} {i['name']}" for i in self.data["items"]]
+        self.norm_item["values"] = item_choices
+        if item_choices and self.norm_item.current() == -1:
+            self.norm_item.current(0)
+
+    def add_norm(self):
+        pos = self.norm_pos.get().strip()
+        if not pos:
+            messagebox.showwarning("Учёт СИЗ", "Введите или выберите должность.")
+            return
+        item_sel = self.norm_item.current()
+        if item_sel < 0 or not self.data["items"]:
+            messagebox.showwarning("Учёт СИЗ", "Выберите СИЗ (сначала заполните номенклатуру).")
+            return
+        item = self.data["items"][item_sel]
+        period = (self.norm_period.get() or "").strip()
+        period = int(period) if period.isdigit() and int(period) > 0 else None
+        if any(n["item_id"] == item["id"]
+               and (n.get("position") or "").strip().lower() == pos.lower()
+               for n in self.data["norms"]):
+            messagebox.showwarning("Учёт СИЗ",
+                                   "Такая норма уже есть (должность + СИЗ).")
+            return
+        self.data["norms"].append({"id": next_id(self.data), "position": pos,
+                                   "item_id": item["id"],
+                                   "period_months": period})
+        save_data(self.data)
+        self.norm_period.delete(0, "end")
+        self.refresh_all()
+
+    def del_norm(self):
+        sel = self.tree_norms.selection()
+        if not sel:
+            messagebox.showwarning("Учёт СИЗ", "Выберите норму в списке.")
+            return
+        norm_id = int(sel[0])
+        norm = next((x for x in self.data["norms"] if x["id"] == norm_id), None)
+        if not norm:
+            return
+        if not messagebox.askyesno("Учёт СИЗ",
+                                   f"Удалить норму: «{norm.get('position', '')}» — "
+                                   f"{self.item_name(norm['item_id'])}?"):
+            return
+        self.data["norms"].remove(norm)
         save_data(self.data)
         self.refresh_all()
 
@@ -403,8 +628,12 @@ class App(tk.Tk):
             tab, [("emp", "Сотрудник"), ("item", "СИЗ"), ("size", "Размер"),
                   ("qty", "Кол-во"), ("date", "Выдано"), ("due", "Замена до"),
                   ("state", "Статус")],
-            widths=[180, 170, 90, 60, 100, 100, 130])
-        frame.pack(fill="both", expand=True, pady=(0, 10))
+            widths=[170, 160, 80, 55, 95, 95, 125])
+        frame.pack(fill="both", expand=True, pady=(0, 8))
+        self.issue_filter_label = tk.Label(
+            tab, text="", bg=BG, fg=HEADER_BG, anchor="w",
+            font=("Segoe UI", 10, "bold"))
+        self.issue_filter_label.pack(fill="x", pady=(0, 4))
         form = ttk.LabelFrame(tab, text=" Оформить выдачу ")
         form.pack(fill="x")
         row1 = ttk.Frame(form)
@@ -412,7 +641,7 @@ class App(tk.Tk):
         ttk.Label(row1, text="Сотрудник:", width=18).pack(side="left")
         self.issue_emp = ttk.Combobox(row1, state="readonly")
         self.issue_emp.pack(side="left", fill="x", expand=True, padx=(0, 12))
-        ttk.Label(row1, text="СИЗ:", width=8).pack(side="left")
+        ttk.Label(row1, text="СИЗ (по нормам):", width=16).pack(side="left")
         self.issue_item = ttk.Combobox(row1, state="readonly")
         self.issue_item.pack(side="left", fill="x", expand=True)
         row2 = ttk.Frame(form)
@@ -428,6 +657,7 @@ class App(tk.Tk):
         self.issue_date.insert(0, date.today().isoformat())
         self.issue_date.pack(side="left", padx=(8, 0))
         self.issue_item.bind("<<ComboboxSelected>>", lambda e: self.update_issue_sizes())
+        self.issue_emp.bind("<<ComboboxSelected>>", lambda e: self.update_issue_filter())
         btns = ttk.Frame(tab)
         btns.pack(fill="x", pady=8)
         ttk.Button(btns, text="Выдать", style="Accent.TButton",
@@ -439,10 +669,43 @@ class App(tk.Tk):
     def update_issue_sizes(self):
         sel = self.issue_item.current()
         sizes = ""
-        if 0 <= sel < len(self.data["items"]):
-            sizes = self.data["items"][sel].get("sizes", "")
+        if 0 <= sel < len(self._issue_allowed_items()):
+            sizes = self._issue_allowed_items()[sel].get("sizes", "")
         self.issue_size["values"] = [s.strip() for s in sizes.split(",") if s.strip()]
         self.issue_size.set("")
+
+    def _issue_allowed_items(self):
+        sel = self.issue_emp.current()
+        pos = ""
+        if 0 <= sel < len(self.data["employees"]):
+            pos = self.data["employees"][sel].get("position", "")
+        ids = self.norm_items_for(pos)
+        if ids is None:
+            return self.data["items"]
+        return [i for i in self.data["items"] if i["id"] in ids]
+
+    def update_issue_filter(self):
+        sel = self.issue_emp.current()
+        pos = ""
+        if 0 <= sel < len(self.data["employees"]):
+            pos = self.data["employees"][sel].get("position", "")
+        allowed = self._issue_allowed_items()
+        if self.norm_items_for(pos) is None:
+            note = (f"Должность: {pos or '—'}. Нормы для должности не заданы — "
+                    f"показаны все СИЗ ({len(allowed)}).")
+        else:
+            note = (f"Должность: {pos}. По нормам положено {len(allowed)} "
+                    f"из {len(self.data['items'])} позиций — в списке только они.")
+        self.issue_filter_label.config(text=note)
+        choices = [f"№{i['id']} {i['name']} — на складе: "
+                   f"{self.data['stock'].get(str(i['id']), 0)} {i['unit']}"
+                   for i in allowed]
+        self.issue_item["values"] = choices
+        if choices:
+            self.issue_item.current(0)
+        else:
+            self.issue_item.set("")
+        self.update_issue_sizes()
 
     def refresh_issues(self):
         self.tree_issues.delete(*self.tree_issues.get_children())
@@ -468,14 +731,7 @@ class App(tk.Tk):
         self.issue_emp["values"] = emp_choices
         if emp_choices and self.issue_emp.current() == -1:
             self.issue_emp.current(0)
-        item_choices = []
-        for it in self.data["items"]:
-            qty = self.data["stock"].get(str(it["id"]), 0)
-            item_choices.append(f"№{it['id']} {it['name']} — на складе: {qty} {it['unit']}")
-        self.issue_item["values"] = item_choices
-        if item_choices and self.issue_item.current() == -1:
-            self.issue_item.current(0)
-        self.update_issue_sizes()
+        self.update_issue_filter()
 
     def do_issue(self):
         if not self.data["employees"]:
@@ -484,11 +740,20 @@ class App(tk.Tk):
         if not self.data["items"]:
             messagebox.showwarning("Учёт СИЗ", "Сначала добавьте СИЗ в номенклатуру.")
             return
-        emp_sel, item_sel = self.issue_emp.current(), self.issue_item.current()
-        if emp_sel < 0 or item_sel < 0:
-            messagebox.showwarning("Учёт СИЗ", "Выберите сотрудника и СИЗ в списках.")
+        emp_sel = self.issue_emp.current()
+        if emp_sel < 0:
+            messagebox.showwarning("Учёт СИЗ", "Выберите сотрудника.")
             return
-        emp, item = self.data["employees"][emp_sel], self.data["items"][item_sel]
+        emp = self.data["employees"][emp_sel]
+        allowed = self._issue_allowed_items()
+        item_sel = self.issue_item.current()
+        if item_sel < 0 or not allowed:
+            messagebox.showwarning(
+                "Учёт СИЗ",
+                "Для этой должности нормами не предусмотрено ни одного СИЗ.\n"
+                "Добавьте нормы на вкладке «Нормы выдачи».")
+            return
+        item = allowed[item_sel]
         qty = (self.issue_qty.get() or "").strip()
         if not qty.isdigit() or int(qty) < 1:
             messagebox.showwarning("Учёт СИЗ", "Количество — целое число, не меньше 1.")
@@ -505,7 +770,9 @@ class App(tk.Tk):
         if when is None:
             messagebox.showwarning("Учёт СИЗ", "Дата в формате ГГГГ-ММ-ДД, например 2026-06-15.")
             return
-        due = add_months(when, item["period_months"])
+        period = self.norm_period_for(emp.get("position", ""), item["id"]) \
+            or item["period_months"]
+        due = add_months(when, period)
         self.data["stock"][key] = available - qty
         self.data["issues"].append({"id": next_id(self.data), "employee_id": emp["id"],
                                     "item_id": item["id"], "size": self.issue_size.get().strip(),
@@ -559,8 +826,10 @@ class App(tk.Tk):
                    command=self.report_stock).pack(side="left", padx=(0, 6))
         ttk.Button(btns, text="Замена СИЗ (сроки носки)",
                    command=self.report_replacement).pack(side="left", padx=(0, 6))
-        ttk.Label(btns, text="Ведомость по сотруднику:").pack(side="left", padx=(0, 4))
-        self.report_emp = ttk.Combobox(btns, state="readonly", width=26)
+        ttk.Button(btns, text="Нормы по должностям",
+                   command=self.report_norms).pack(side="left", padx=(0, 6))
+        ttk.Label(btns, text="Ведомость:").pack(side="left", padx=(0, 4))
+        self.report_emp = ttk.Combobox(btns, state="readonly", width=24)
         self.report_emp.pack(side="left", padx=(0, 4))
         ttk.Button(btns, text="Показать",
                    command=self.report_employee).pack(side="left")
@@ -594,6 +863,23 @@ class App(tk.Tk):
             self.tree_report.insert("", "end",
                                     values=(i["name"], i.get("sizes", ""),
                                             f"{qty} {i['unit']}", note))
+
+    def report_norms(self):
+        self._report_header([("c1", "Должность"), ("c2", "СИЗ"),
+                             ("c3", "Срок носки, мес"), ("c4", "")])
+        if not self.data["norms"]:
+            self.tree_report.insert("", "end",
+                                    values=("Нормы не заданы.", "", "", ""))
+            return
+        for norm in sorted(self.data["norms"],
+                           key=lambda x: (x.get("position", "").lower(),
+                                          self.item_name(x["item_id"]).lower())):
+            item = self.item(norm["item_id"])
+            period = norm.get("period_months") or (item["period_months"] if item else "")
+            self.tree_report.insert("", "end",
+                                    values=(norm.get("position", ""),
+                                            self.item_name(norm["item_id"]),
+                                            period, ""))
 
     def report_replacement(self):
         self._report_header([("c1", "Статус"), ("c2", "Сотрудник"),
@@ -669,6 +955,125 @@ class App(tk.Tk):
             messagebox.showerror("Учёт СИЗ", f"Не удалось сохранить файл:\n{e}")
             return
         messagebox.showinfo("Учёт СИЗ", f"Отчёт сохранён:\n{path}")
+
+    # ---------- импорт из Excel/CSV ----------
+
+    def import_tables(self):
+        path = filedialog.askopenfilename(
+            title="Выберите файл Excel или CSV",
+            filetypes=[("Excel или CSV", "*.xlsx *.xlsm *.csv"),
+                       ("Все файлы", "*.*")])
+        if not path:
+            return
+        try:
+            tables = _read_tables(path)
+        except RuntimeError as e:
+            messagebox.showwarning("Учёт СИЗ", str(e))
+            return
+        except Exception as e:
+            messagebox.showerror("Учёт СИЗ", f"Не удалось прочитать файл:\n{e}")
+            return
+        stats = {"employees": 0, "items": 0, "norms": 0, "skipped": 0}
+        for sheet, rows in tables:
+            if len(rows) < 2:
+                continue
+            headers = rows[0]
+            kind = _classify(headers)
+            if kind == "employees":
+                self._import_employees(headers, rows, stats)
+            elif kind == "items":
+                self._import_items(headers, rows, stats)
+            elif kind == "norms":
+                self._import_norms(headers, rows, stats)
+            else:
+                stats["skipped"] += len(rows) - 1
+        save_data(self.data)
+        self.refresh_all()
+        if not any(stats.values()):
+            messagebox.showwarning(
+                "Учёт СИЗ",
+                "Не удалось распознать таблицы.\n\nОжидаемые заголовки:\n"
+                "• Сотрудники: ФИО, Должность\n"
+                "• Номенклатура: Наименование, Размеры, Ед., Срок носки\n"
+                "• Нормы: Должность, СИЗ, Срок носки\n\n"
+                "(в Excel каждый тип — на отдельном листе)")
+            return
+        messagebox.showinfo(
+            "Учёт СИЗ",
+            f"Импорт завершён:\n"
+            f"• сотрудников добавлено: {stats['employees']}\n"
+            f"• СИЗ добавлено: {stats['items']}\n"
+            f"• норм добавлено: {stats['norms']}\n"
+            f"• пропущено (дубли/нераспознано): {stats['skipped']}")
+
+    def _import_employees(self, headers, rows, stats):
+        fio_i = _col(headers, "фио", "ф.и.о", "сотрудник")
+        pos_i = _col(headers, "должност")
+        known = {(e["fio"].strip().lower(), (e.get("position") or "").strip().lower())
+                 for e in self.data["employees"]}
+        for row in rows[1:]:
+            fio = _cell(row, fio_i)
+            if not fio:
+                continue
+            pos = _cell(row, pos_i)
+            if (fio.lower(), pos.lower()) in known:
+                stats["skipped"] += 1
+                continue
+            known.add((fio.lower(), pos.lower()))
+            self.data["employees"].append({"id": next_id(self.data), "fio": fio,
+                                           "position": pos})
+            stats["employees"] += 1
+
+    def _import_items(self, headers, rows, stats):
+        name_i = _col(headers, "наименован", "сиз", "средство")
+        sizes_i = _col(headers, "размер", "рост")
+        unit_i = _col(headers, "ед", "единиц")
+        period_i = _col(headers, "срок")
+        known = {i["name"].strip().lower() for i in self.data["items"]}
+        for row in rows[1:]:
+            name = _cell(row, name_i)
+            if not name:
+                continue
+            if name.lower() in known:
+                stats["skipped"] += 1
+                continue
+            known.add(name.lower())
+            period = _cell(row, period_i).replace(",", ".").split(".")[0]
+            self.data["items"].append({
+                "id": next_id(self.data), "name": name,
+                "sizes": _cell(row, sizes_i),
+                "unit": _cell(row, unit_i) or "шт",
+                "period_months": int(period) if period.isdigit() and int(period) > 0 else 12})
+            stats["items"] += 1
+
+    def _import_norms(self, headers, rows, stats):
+        pos_i = _col(headers, "должност")
+        name_i = _col(headers, "наименован", "сиз", "средство")
+        period_i = _col(headers, "срок")
+        known = {(n.get("position", "").strip().lower(), n["item_id"])
+                 for n in self.data["norms"]}
+        for row in rows[1:]:
+            pos = _cell(row, pos_i)
+            name = _cell(row, name_i)
+            if not pos or not name:
+                continue
+            item = next((i for i in self.data["items"]
+                         if i["name"].strip().lower() == name.lower()), None)
+            if item is None:
+                period = _cell(row, period_i).replace(",", ".").split(".")[0]
+                item = {"id": next_id(self.data), "name": name, "sizes": "",
+                        "unit": "шт",
+                        "period_months": int(period) if period.isdigit() and int(period) > 0 else 12}
+                self.data["items"].append(item)
+            if (pos.lower(), item["id"]) in known:
+                stats["skipped"] += 1
+                continue
+            known.add((pos.lower(), item["id"]))
+            period = _cell(row, period_i).replace(",", ".").split(".")[0]
+            self.data["norms"].append({
+                "id": next_id(self.data), "position": pos, "item_id": item["id"],
+                "period_months": int(period) if period.isdigit() and int(period) > 0 else None})
+            stats["norms"] += 1
 
 
 if __name__ == "__main__":
