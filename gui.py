@@ -15,6 +15,7 @@ import json
 import os
 import sys
 import tkinter as tk
+import tkinter.font as tkfont
 from datetime import date, timedelta
 from tkinter import filedialog, messagebox, ttk
 
@@ -316,14 +317,16 @@ class App(tk.Tk):
         self.emp_search.trace_add("write", lambda *a: self.refresh_employees())
         ttk.Entry(search_row, textvariable=self.emp_search).pack(
             side="left", fill="x", expand=True)
-        frame, self.tree_emp = self._tree(tab, [("fio", "ФИО"),
+        frame, self.tree_emp = self._tree(tab, [("id", "№"), ("fio", "ФИО"),
+                                                ("tab", "Таб. №"),
                                                 ("pos", "Должность"),
                                                 ("dep", "Подразделение")],
-                                          widths=[340, 240, 240])
+                                          widths=[60, 300, 90, 220, 220])
         frame.pack(fill="both", expand=True, pady=(0, 10))
         self.emp_form = ttk.LabelFrame(tab, text=" Новый сотрудник ")
         self.emp_form.pack(fill="x")
         self.emp_fio = self._labeled_entry(self.emp_form, "ФИО:")
+        self.emp_tab = self._labeled_entry(self.emp_form, "Таб. №:")
         self.emp_pos = self._labeled_entry(self.emp_form, "Должность:")
         self.emp_dep = self._labeled_entry(self.emp_form, "Подразделение (цех, отдел):")
         self.editing_emp_id = None
@@ -345,23 +348,45 @@ class App(tk.Tk):
     def refresh_employees(self):
         self.tree_emp.delete(*self.tree_emp.get_children())
         query = self.emp_search.get().strip().lower()
+        ids, tabs = [], []
         for n, e in enumerate(sorted(self.data["employees"],
                                      key=lambda x: x["fio"].lower())):
             if query and query not in e["fio"].lower() \
                     and query not in (e.get("position") or "").lower() \
-                    and query not in (e.get("dep") or "").lower():
+                    and query not in (e.get("dep") or "").lower() \
+                    and query not in (e.get("tab") or "").lower():
                 continue
             tag = ("odd",) if n % 2 else ()
+            ids.append(e["id"])
+            tabs.append(e.get("tab", ""))
             self.tree_emp.insert("", "end", iid=str(e["id"]), tags=tag,
-                                 values=(e["fio"], e.get("position", ""),
-                                         e.get("dep", "")))
+                                 values=(e["id"], e["fio"], e.get("tab", ""),
+                                         e.get("position", ""), e.get("dep", "")))
+        self._fit_column(self.tree_emp, "id", "№", ids)
+        self._fit_column(self.tree_emp, "tab", "Таб. №", tabs)
+
+    @staticmethod
+    def _fit_column(tree, col, heading, values):
+        """Ширина столбца ровно по самому широкому тексту (заголовок/ячейки)."""
+        try:
+            f = tkfont.Font(font=("Segoe UI", 10))
+            fh = tkfont.Font(font=("Segoe UI", 10, "bold"))
+            w = max(fh.measure(str(heading)),
+                    max((f.measure(str(v)) for v in values), default=0)) + 20
+            tree.column(col, width=w, minwidth=w, stretch=False)
+        except tk.TclError:
+            pass
 
     def save_employee(self):
         fio = self.emp_fio.get().strip()
+        tabn = self.emp_tab.get().strip()
         pos = self.emp_pos.get().strip()
         dep = self.emp_dep.get().strip()
         if not fio:
             messagebox.showwarning("Учёт СИЗ", "Введите ФИО.")
+            return
+        if not tabn:
+            messagebox.showwarning("Учёт СИЗ", "Укажите табельный номер.")
             return
         if not pos:
             messagebox.showwarning("Учёт СИЗ", "Укажите должность — она нужна для норм выдачи.")
@@ -369,7 +394,7 @@ class App(tk.Tk):
         if not dep:
             messagebox.showwarning("Учёт СИЗ", "Укажите подразделение.")
             return
-        fields = {"fio": fio, "position": pos, "dep": dep}
+        fields = {"fio": fio, "tab": tabn, "position": pos, "dep": dep}
         if self.editing_emp_id is not None:
             emp = next((x for x in self.data["employees"]
                         if x["id"] == self.editing_emp_id), None)
@@ -385,6 +410,7 @@ class App(tk.Tk):
         self.data["employees"].append(emp)
         save_data(self.data)
         self.emp_fio.set("")
+        self.emp_tab.set("")
         self.emp_pos.set("")
         self.emp_dep.set("")
         self.refresh_all()
@@ -400,6 +426,7 @@ class App(tk.Tk):
             return
         self.editing_emp_id = emp["id"]
         self.emp_fio.set(emp["fio"])
+        self.emp_tab.set(emp.get("tab", ""))
         self.emp_pos.set(emp.get("position", ""))
         self.emp_dep.set(emp.get("dep", ""))
         self.emp_form.config(text=f" Редактирование: {emp['fio']} ")
@@ -408,6 +435,7 @@ class App(tk.Tk):
     def reset_emp_form(self):
         self.editing_emp_id = None
         self.emp_fio.set("")
+        self.emp_tab.set("")
         self.emp_pos.set("")
         self.emp_dep.set("")
         self.emp_form.config(text=" Новый сотрудник ")
@@ -1070,7 +1098,7 @@ class App(tk.Tk):
             messagebox.showwarning(
                 "Учёт СИЗ",
                 "Не удалось распознать таблицы.\n\nОжидаемые заголовки:\n"
-                "• Сотрудники: ФИО, Должность, Подразделение\n"
+                "• Сотрудники: ФИО, Таб. №, Должность, Подразделение\n"
                 "• Номенклатура: Наименование, Размеры, Ед., Срок носки\n"
                 "• Нормы: Должность, СИЗ, Срок носки\n\n"
                 "(в Excel каждый тип — на отдельном листе)")
@@ -1085,6 +1113,7 @@ class App(tk.Tk):
 
     def _import_employees(self, headers, rows, stats):
         fio_i = _col(headers, "фио", "ф.и.о", "сотрудник")
+        tab_i = _col(headers, "таб")
         pos_i = _col(headers, "должност")
         dep_i = _col(headers, "подраздел", "отдел", "цех", "служб")
         known = {(e["fio"].strip().lower(), (e.get("position") or "").strip().lower())
@@ -1093,6 +1122,7 @@ class App(tk.Tk):
             fio = _cell(row, fio_i)
             if not fio:
                 continue
+            tabn = _cell(row, tab_i)
             pos = _cell(row, pos_i)
             dep = _cell(row, dep_i)
             key = (fio.lower(), pos.lower())
@@ -1103,11 +1133,15 @@ class App(tk.Tk):
                 if emp is not None and dep and not emp.get("dep"):
                     emp["dep"] = dep
                     stats["employees"] += 1
+                elif emp is not None and tabn and not emp.get("tab"):
+                    emp["tab"] = tabn
+                    stats["employees"] += 1
                 else:
                     stats["skipped"] += 1
                 continue
             known.add(key)
             self.data["employees"].append({"id": next_id(self.data), "fio": fio,
+                                           "tab": tabn,
                                            "position": pos, "dep": dep})
             stats["employees"] += 1
 
