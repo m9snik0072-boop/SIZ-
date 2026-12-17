@@ -323,16 +323,16 @@ class App(tk.Tk):
                                                 ("pos", "Должность"),
                                                 ("dep", "Подразделение")],
                                           widths=[60, 300, 90, 220, 220])
-        frame.pack(fill="both", expand=True, pady=(0, 10))
+        btns = ttk.Frame(tab)
+        btns.pack(side="bottom", fill="x", pady=(8, 0))
         self.emp_form = ttk.LabelFrame(tab, text=" Новый сотрудник ")
-        self.emp_form.pack(fill="x")
+        self.emp_form.pack(side="bottom", fill="x")
+        frame.pack(fill="both", expand=True, pady=(0, 10))
         self.emp_fio = self._labeled_entry(self.emp_form, "ФИО:")
         self.emp_tab = self._labeled_entry(self.emp_form, "Таб. №:")
         self.emp_pos = self._labeled_entry(self.emp_form, "Должность:")
         self.emp_dep = self._labeled_entry(self.emp_form, "Подразделение (цех, отдел):")
         self.editing_emp_id = None
-        btns = ttk.Frame(tab)
-        btns.pack(fill="x", pady=8)
         self.emp_save_btn = ttk.Button(btns, text="Добавить сотрудника",
                                        style="Accent.TButton",
                                        command=self.save_employee)
@@ -503,17 +503,17 @@ class App(tk.Tk):
                   ("qty", "Количество"), ("unit", "Единица\nизмерения"),
                   ("wh", "Склад")],
             widths=[60, 190, 110, 90, 140])
-        frame.pack(fill="both", expand=True, pady=(0, 10))
+        btns = ttk.Frame(tab)
+        btns.pack(side="bottom", fill="x", pady=(8, 0))
         form = ttk.LabelFrame(tab, text=" Новое СИЗ ")
-        form.pack(fill="x")
         self.item_form = form
+        form.pack(side="bottom", fill="x")
+        frame.pack(fill="both", expand=True, pady=(0, 10))
         self.item_name_var = self._labeled_entry(form, "Наименование:")
         self.item_unit_var = self._labeled_entry(form, "Единица измерения:", "шт")
         self.item_qty = self._labeled_entry(form, "Количество (необязательно):")
         self.item_wh = self._labeled_entry(form, "Склад (необязательно):")
         self.editing_item_id = None
-        btns = ttk.Frame(tab)
-        btns.pack(fill="x", pady=8)
         self.item_save_btn = ttk.Button(btns, text="Добавить СИЗ",
                                         style="Accent.TButton",
                                         command=self.save_item)
@@ -532,13 +532,13 @@ class App(tk.Tk):
         query = self.item_search.get().strip().lower()
         f = tkfont.Font(font=("Segoe UI", 10))
         try:
-            cap = self.winfo_fpixels("5c")
+            cap = self.winfo_fpixels("15c")
         except tk.TclError:
-            cap = 189
+            cap = 567
         try:
-            floor = self.winfo_fpixels("2c")
+            floor = self.winfo_fpixels("5c")
         except tk.TclError:
-            floor = 76
+            floor = 189
         nums, ids, qtys, units, whs = [], [], [], [], []
         max_lines, name_w = 1, 0
         num = 0
@@ -673,9 +673,11 @@ class App(tk.Tk):
             tab, [("pos", "Должность"), ("item", "СИЗ"),
                   ("period", "Срок носки, мес")],
             widths=[260, 400, 180])
-        frame.pack(fill="both", expand=True, pady=(0, 10))
+        btns = ttk.Frame(tab)
+        btns.pack(side="bottom", fill="x", pady=(8, 0))
         form = ttk.LabelFrame(tab, text=" Добавить норму (что положено должности) ")
-        form.pack(fill="x")
+        form.pack(side="bottom", fill="x")
+        frame.pack(fill="both", expand=True, pady=(0, 10))
         row1 = ttk.Frame(form)
         row1.pack(fill="x", pady=3)
         ttk.Label(row1, text="Должность:", width=24).pack(side="left")
@@ -692,8 +694,6 @@ class App(tk.Tk):
         self.norm_period = ttk.Entry(row3, width=10)
         self.norm_period.pack(side="left")
         ttk.Label(row3, text=" (необязательно; иначе срок из номенклатуры)").pack(side="left")
-        btns = ttk.Frame(tab)
-        btns.pack(fill="x", pady=8)
         ttk.Button(btns, text="Добавить норму", style="Accent.TButton",
                    command=self.add_norm).pack(side="left", padx=(0, 8))
         ttk.Button(btns, text="Удалить выбранную", style="Danger.TButton",
@@ -775,9 +775,11 @@ class App(tk.Tk):
             tab, [("name", "Наименование"), ("sizes", "Размеры"),
                   ("unit", "Ед."), ("qty", "Остаток")],
             widths=[340, 200, 70, 120])
-        frame.pack(fill="both", expand=True, pady=(0, 10))
+        btns = ttk.Frame(tab)
+        btns.pack(side="bottom", fill="x", pady=(8, 0))
         form = ttk.LabelFrame(tab, text=" Приход на склад ")
-        form.pack(fill="x")
+        form.pack(side="bottom", fill="x")
+        frame.pack(fill="both", expand=True, pady=(0, 10))
         row1 = ttk.Frame(form)
         row1.pack(fill="x", pady=3)
         ttk.Label(row1, text="СИЗ:", width=24).pack(side="left")
@@ -792,8 +794,6 @@ class App(tk.Tk):
         self.stock_date = ttk.Entry(row2, width=14)
         self.stock_date.insert(0, date.today().isoformat())
         self.stock_date.pack(side="left", padx=(8, 0))
-        btns = ttk.Frame(tab)
-        btns.pack(fill="x", pady=8)
         ttk.Button(btns, text="Оприходовать", style="Accent.TButton",
                    command=self.add_receipt).pack(side="left")
         return tab
@@ -848,13 +848,15 @@ class App(tk.Tk):
                   ("qty", "Кол-во"), ("date", "Выдано"), ("due", "Замена до"),
                   ("state", "Статус")],
             widths=[170, 160, 80, 55, 95, 95, 125])
-        frame.pack(fill="both", expand=True, pady=(0, 8))
+        btns = ttk.Frame(tab)
+        btns.pack(side="bottom", fill="x", pady=(8, 0))
+        form = ttk.LabelFrame(tab, text=" Оформить выдачу ")
+        form.pack(side="bottom", fill="x")
         self.issue_filter_label = tk.Label(
             tab, text="", bg=BG, fg=HEADER_BG, anchor="w",
             font=("Segoe UI", 10, "bold"))
-        self.issue_filter_label.pack(fill="x", pady=(0, 4))
-        form = ttk.LabelFrame(tab, text=" Оформить выдачу ")
-        form.pack(fill="x")
+        self.issue_filter_label.pack(side="bottom", fill="x", pady=(0, 4))
+        frame.pack(fill="both", expand=True, pady=(0, 8))
         row1 = ttk.Frame(form)
         row1.pack(fill="x", pady=3)
         ttk.Label(row1, text="Сотрудник:", width=18).pack(side="left")
@@ -877,8 +879,6 @@ class App(tk.Tk):
         self.issue_date.pack(side="left", padx=(8, 0))
         self.issue_item.bind("<<ComboboxSelected>>", lambda e: self.update_issue_sizes())
         self.issue_emp.bind("<<ComboboxSelected>>", lambda e: self.update_issue_filter())
-        btns = ttk.Frame(tab)
-        btns.pack(fill="x", pady=8)
         ttk.Button(btns, text="Выдать", style="Accent.TButton",
                    command=self.do_issue).pack(side="left", padx=(0, 8))
         ttk.Button(btns, text="Вернуть выбранное на склад", style="Danger.TButton",
