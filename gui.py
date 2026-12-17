@@ -580,8 +580,7 @@ class App(tk.Tk):
             item["name"] = name
             item["unit"] = unit
             item["wh"] = wh
-            if qty_txt:
-                self.data["stock"][str(item["id"])] = int(qty_txt)
+            self.data["stock"][str(item["id"])] = int(qty_txt) if qty_txt else 0
             save_data(self.data)
             self.reset_item_form()
             self.refresh_all()
