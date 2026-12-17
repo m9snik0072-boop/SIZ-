@@ -16,7 +16,12 @@ import os
 import sys
 from datetime import date, timedelta
 
-DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "siz_data.json")
+if getattr(sys, "frozen", False):
+    DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(sys.executable)),
+                             "siz_data.json")
+else:
+    DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                             "siz_data.json")
 
 
 def add_months(d: date, months: int) -> date:
