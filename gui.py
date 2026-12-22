@@ -11,12 +11,15 @@
 """
 
 import csv
+import html
 import json
 import os
 import sys
+import webbrowser
 import tkinter as tk
 import tkinter.font as tkfont
 from datetime import date, timedelta
+from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
 try:
@@ -109,6 +112,88 @@ def parse_date(s: str):
         return date.fromisoformat(s)
     except ValueError:
         return None
+
+
+def _qty_short(v):
+    """1.00 -> 1, 2.50 -> 2.5, 0.05 -> 0.05 (для ячеек ведомости)."""
+    s = fmt_qty(v).rstrip("0").rstrip(".")
+    return s or "0"
+
+
+def statement_matrix(data, dep, item_ids, d_from, d_to):
+    """Матрица ведомости: строки — сотрудники, столбцы — выбранные СИЗ.
+
+    В ячейку попадает суммарное количество, выданное сотруднику за период.
+    Возвращаются (список СИЗ в порядке номенклатуры, строки-списки).
+    """
+    items = [i for i in data["items"] if i["id"] in item_ids]
+    cells = {}
+    used = set()
+    for rec in data["issues"]:
+        if rec["item_id"] not in item_ids:
+            continue
+        d = parse_date(rec["date"])
+        if d is None or not (d_from <= d <= d_to):
+            continue
+        emp = next((e for e in data["employees"]
+                    if e["id"] == rec["employee_id"]), None)
+        if emp is None:
+            continue
+        if dep and (emp.get("dep") or "").strip().lower() != dep.lower():
+            continue
+        key = (emp["id"], rec["item_id"])
+        cells[key] = round(cells.get(key, 0) + rec["qty"], 2)
+        used.add(emp["id"])
+    rows = []
+    num = 0
+    for e in sorted(data["employees"], key=lambda x: x["fio"].lower()):
+        if e["id"] not in used:
+            continue
+        num += 1
+        row = [num, e["fio"], e.get("tab", ""), e.get("position", "")]
+        for it in items:
+            row.append(cells.get((e["id"], it["id"])))
+        rows.append(row)
+    return items, rows
+
+
+STATEMENT_HTML = """<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>__TITLE__</title>
+<style>
+@page { size: A4 landscape; margin: 8mm; }
+body { font-family: "Times New Roman", serif; font-size: 11pt; color: #000; }
+h1 { font-size: 13pt; text-align: center; margin: 4pt 0 2pt 0; }
+p.sub { text-align: center; margin: 2pt 0 10pt 0; font-size: 10pt; }
+table { border-collapse: collapse; width: 100%; }
+th, td { border: 1px solid #000; padding: 4px 5px; text-align: left; }
+th { background: #eee; text-align: center; }
+th.num, td.num { width: 30px; text-align: center; }
+th.rot { height: 160px; padding: 4px 2px; vertical-align: bottom; }
+th.rot .name { writing-mode: vertical-rl; transform: rotate(180deg);
+               display: inline-block; white-space: nowrap;
+               font-weight: normal; font-size: 9pt; }
+th.rot .unit { writing-mode: vertical-rl; transform: rotate(180deg);
+               display: inline-block; font-size: 8pt; margin-left: 4px; }
+td.qty { text-align: center; }
+th.sign, td.sign { width: 95px; }
+p.foot { font-size: 10pt; margin-top: 12pt; }
+</style>
+</head>
+<body>
+<h1>__TITLE__</h1>
+<p class="sub">__DEP__</p>
+<table>
+<thead><tr>__HEAD__</tr></thead>
+<tbody>__ROWS__</tbody>
+</table>
+<p class="foot">Составлена: __MADE__<br>
+СИЗ выдал: ____________________ (должность, Ф И О, подпись)</p>
+</body>
+</html>
+"""
 
 
 # ------------------------------ импорт таблиц ------------------------------
@@ -1046,6 +1131,9 @@ class App(tk.Tk):
                    command=self.report_replacement).pack(side="left", padx=(0, 6))
         ttk.Button(btns, text="Нормы по должностям",
                    command=self.report_norms).pack(side="left", padx=(0, 6))
+        ttk.Button(btns, text="Ведомость на подпись (печать)",
+                   style="Accent.TButton",
+                   command=self.open_statement_dialog).pack(side="left", padx=(0, 6))
         ttk.Label(btns, text="Ведомость:").pack(side="left", padx=(0, 4))
         self.report_emp = ttk.Combobox(btns, state="readonly", width=24)
         self.report_emp.pack(side="left", padx=(0, 4))
@@ -1177,6 +1265,130 @@ class App(tk.Tk):
             messagebox.showerror("Учёт СИЗ", f"Не удалось сохранить файл:\n{e}")
             return
         messagebox.showinfo("Учёт СИЗ", f"Отчёт сохранён:\n{path}")
+
+    # ---------- ведомость на подпись ----------
+
+    def open_statement_dialog(self):
+        if not self.data["employees"] or not self.data["items"]:
+            messagebox.showwarning("Учёт СИЗ",
+                                   "Нужны сотрудники и номенклатура СИЗ.")
+            return
+        win = tk.Toplevel(self)
+        win.title("Ведомость на подпись")
+        win.geometry("580x620")
+        win.configure(bg=BG)
+        win.transient(self)
+        win.grab_set()
+        today = date.today()
+        month_start = today.replace(day=1)
+        top = ttk.Frame(win)
+        top.pack(fill="x", padx=12, pady=(12, 4))
+        ttk.Label(top, text="Выдачи с (ГГГГ-ММ-ДД):").pack(side="left")
+        self.stm_from = ttk.Entry(top, width=12)
+        self.stm_from.insert(0, month_start.isoformat())
+        self.stm_from.pack(side="left", padx=(6, 14))
+        ttk.Label(top, text="по:").pack(side="left")
+        self.stm_to = ttk.Entry(top, width=12)
+        self.stm_to.insert(0, today.isoformat())
+        self.stm_to.pack(side="left", padx=6)
+        row = ttk.Frame(win)
+        row.pack(fill="x", padx=12, pady=4)
+        ttk.Label(row, text="Подразделение:").pack(side="left")
+        deps = ["(все подразделения)"] + sorted(
+            {(e.get("dep") or "").strip() for e in self.data["employees"]
+             if (e.get("dep") or "").strip()})
+        self.stm_dep = ttk.Combobox(row, state="readonly", values=deps)
+        self.stm_dep.current(0)
+        self.stm_dep.pack(side="left", fill="x", expand=True, padx=6)
+        mid = ttk.LabelFrame(win,
+                             text=" Столбцы «Наименование»: отметьте СИЗ для ведомости ")
+        mid.pack(fill="both", expand=True, padx=12, pady=8)
+        issued_now = set()
+        for rec in self.data["issues"]:
+            d = parse_date(rec["date"])
+            if d and month_start <= d <= today:
+                issued_now.add(rec["item_id"])
+        self.stm_vars = {}
+        for i in self.data["items"]:
+            var = tk.BooleanVar(value=i["id"] in issued_now)
+            qty = self.data["stock"].get(str(i["id"]), 0)
+            ttk.Checkbutton(
+                mid, text=f"{i['name']} ({i['unit']}, на складе {fmt_qty(qty)})",
+                variable=var).pack(anchor="w", padx=10, pady=1)
+            self.stm_vars[i["id"]] = var
+        btns = ttk.Frame(win)
+        btns.pack(fill="x", padx=12, pady=(0, 12))
+        ttk.Button(btns, text="Отметить все",
+                   command=lambda: self._stm_check_all(True)).pack(side="left")
+        ttk.Button(btns, text="Снять все",
+                   command=lambda: self._stm_check_all(False)).pack(side="left",
+                                                                    padx=(6, 0))
+        ttk.Button(btns, text="Сформировать и открыть для печати",
+                   style="Accent.TButton",
+                   command=self.generate_statement).pack(side="right")
+
+    def _stm_check_all(self, value):
+        for var in self.stm_vars.values():
+            var.set(value)
+
+    def generate_statement(self):
+        d_from = parse_date(self.stm_from.get())
+        d_to = parse_date(self.stm_to.get())
+        if d_from is None or d_to is None or d_from > d_to:
+            messagebox.showwarning(
+                "Учёт СИЗ", "Даты в формате ГГГГ-ММ-ДД, «с» не позже «по».")
+            return
+        item_ids = [iid for iid, var in self.stm_vars.items() if var.get()]
+        if not item_ids:
+            messagebox.showwarning("Учёт СИЗ",
+                                   "Отметьте хотя бы одну позицию СИЗ.")
+            return
+        dep = self.stm_dep.get().strip()
+        if dep.startswith("(все"):
+            dep = ""
+        items, rows = statement_matrix(self.data, dep, item_ids, d_from, d_to)
+        if not rows:
+            messagebox.showinfo(
+                "Учёт СИЗ",
+                "За выбранный период по отмеченным СИЗ выдач нет — "
+                "ведомость получится пустой.")
+            return
+        esc = html.escape
+        head = ['<th class="num">№ п/п</th>', '<th>Ф И О</th>',
+                '<th>Таб. №</th>', '<th>Должность</th>']
+        for it in items:
+            head.append(f'<th class="rot"><span class="name">'
+                        f'{esc(it["name"])}</span>'
+                        f'<span class="unit">{esc(it["unit"])}</span></th>')
+        head.append('<th class="sign">Подпись в получении</th>')
+        trs = []
+        for row in rows:
+            tds = [f'<td class="num">{row[0]}</td>']
+            for j, v in enumerate(row[1:], start=1):
+                if j < 4:
+                    tds.append(f'<td>{esc(str(v))}</td>')
+                else:
+                    tds.append(f'<td class="qty">{_qty_short(v) if v else ""}</td>')
+            tds.append('<td class="sign"></td>')
+            trs.append("<tr>" + "".join(tds) + "</tr>")
+        dep_line = f"Подразделение: {esc(dep)}" if dep else "Все подразделения"
+        page = (STATEMENT_HTML
+                .replace("__TITLE__",
+                         f"ВЕДОМОСТЬ ВЫДАЧИ СИЗ за период "
+                         f"с {d_from.isoformat()} по {d_to.isoformat()}")
+                .replace("__DEP__", dep_line)
+                .replace("__HEAD__", "".join(head))
+                .replace("__ROWS__", "".join(trs))
+                .replace("__MADE__", date.today().strftime("%d.%m.%Y")))
+        path = os.path.join(os.path.dirname(DATA_FILE), "vedomost.html")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(page)
+        webbrowser.open(Path(path).as_uri())
+        messagebox.showinfo(
+            "Учёт СИЗ",
+            f"Ведомость готова: сотрудников {len(rows)}, позиций {len(items)}.\n"
+            f"Она открылась в браузере — нажмите Ctrl+P для печати.\n"
+            f"Файл сохранён: {path}")
 
     # ---------- импорт из Excel/CSV ----------
 
