@@ -224,7 +224,7 @@ def _write_statement_docx(path, items, rows, made):
     for it in items:
         paras = (_docx_p(it["name"], size=18)
                  + _docx_p(f'({it["unit"]})', size=14))
-        hdr += _docx_cell(paras, item_w, shade="EEEEEE", direction="tbRl")
+        hdr += _docx_cell(paras, item_w, shade="EEEEEE")
     hdr += _docx_cell(_docx_p("Подпись в получении", center=True, size=18),
                       sign_w, shade="EEEEEE")
     trs = [f"<w:tr><w:trPr><w:tblHeader/></w:trPr>{hdr}</w:tr>"]
@@ -1423,6 +1423,17 @@ class App(tk.Tk):
             win, [("emp", "Ф И О"), ("item", "СИЗ"), ("qty", "Кол-во")],
             widths=[280, 360, 80])
         frame.pack(fill="both", expand=True, padx=12, pady=6)
+        copy_frm = ttk.LabelFrame(
+            win, text=" 3. Копировать выдачу: выделите строку сотрудника-образца, "
+                      "выберите ФИО и нажмите «Скопировать» ")
+        copy_frm.pack(fill="x", padx=12, pady=(0, 6))
+        ttk.Label(copy_frm, text="Кому (ФИО):").pack(side="left", padx=(10, 4))
+        self.stm_copy_to = ttk.Combobox(copy_frm, state="readonly")
+        self.stm_copy_to["values"] = self.stm_emp_all
+        self.stm_copy_to.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ttk.Button(copy_frm, text="Скопировать все его СИЗ",
+                   style="Accent.TButton",
+                   command=self.stm_copy_rows).pack(side="left", padx=(0, 10))
         btns = ttk.Frame(win)
         btns.pack(fill="x", padx=12, pady=(0, 12))
         ttk.Button(btns, text="Удалить выбранную строку", style="Danger.TButton",
@@ -1538,6 +1549,44 @@ class App(tk.Tk):
         idx = self.stm_tree.index(sel[0])
         self.stm_tree.delete(sel[0])
         del self.stm_rows[idx]
+
+    def stm_copy_rows(self):
+        sel = self.stm_tree.selection()
+        if not sel:
+            messagebox.showwarning(
+                "Учёт СИЗ",
+                "Сначала выделите в списке строку сотрудника, чью выдачу "
+                "копируем (образец).")
+            return
+        src_id = self.stm_rows[self.stm_tree.index(sel[0])][0]
+        target_name = self.stm_copy_to.get().strip()
+        target = next((e for e in self.data["employees"]
+                       if e["fio"] == target_name), None)
+        if target is None:
+            messagebox.showwarning("Учёт СИЗ", "Выберите ФИО, кому скопировать.")
+            return
+        if target["id"] == src_id:
+            messagebox.showwarning("Учёт СИЗ",
+                                   "Это тот же сотрудник — выберите другого.")
+            return
+        src_fio = self.employee_name(src_id)
+        added = 0
+        for emp_id, item_id, qty in list(self.stm_rows):
+            if emp_id != src_id:
+                continue
+            self.stm_rows.append((target["id"], item_id, qty))
+            self.stm_tree.insert("", "end",
+                                 values=(target["fio"],
+                                         self.item_name(item_id),
+                                         _qty_short(qty)))
+            added += 1
+        if added:
+            messagebox.showinfo("Учёт СИЗ",
+                                f"Скопировано {added} поз. с {src_fio} "
+                                f"на {target['fio']}.")
+        else:
+            messagebox.showwarning("Учёт СИЗ",
+                                   f"У {src_fio} нет строк СИЗ в ведомости.")
 
     def generate_statement(self):
         if not self.stm_rows:
