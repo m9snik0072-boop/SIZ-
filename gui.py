@@ -362,7 +362,6 @@ def _enable_max_box(win):
     except Exception:
         pass
 
-
 # ------------------------------ импорт таблиц ------------------------------
 
 def _h(v):
@@ -1605,6 +1604,10 @@ class App(tk.Tk):
         frame.pack(fill="both", expand=True, padx=12, pady=6)
         ttk.Button(btns, text="Удалить выбранную строку", style="Danger.TButton",
                    command=self.stm_del_row).pack(side="left")
+        self.stm_wo_btn = ttk.Button(
+            btns, text="Списать со склада по ведомости",
+            style="Accent.TButton", command=self.stm_write_off)
+        self.stm_wo_btn.pack(side="left", padx=(8, 0))
         ttk.Button(btns, text="Сформировать и открыть для печати",
                    style="Accent.TButton",
                    command=self.generate_statement).pack(side="right")
@@ -1854,6 +1857,64 @@ class App(tk.Tk):
         else:
             messagebox.showwarning("Учёт СИЗ",
                                    f"У {src_fio} нет строк СИЗ в ведомости.")
+
+    def stm_write_off(self):
+        """Акт списания: списывает с остатков склада количество, выданное
+        по ведомости, и создаёт записи выдач (сроки замены). При нехватке
+        на складе списание не выполняется."""
+        if not self.stm_rows:
+            messagebox.showwarning(
+                "Учёт СИЗ",
+                "Ведомость пуста — сначала добавьте строки: сотрудник + СИЗ.")
+            return
+        need = {}
+        for _emp_id, item_id, qty in self.stm_rows:
+            need[item_id] = round(need.get(item_id, 0) + qty, 2)
+        shortages = []
+        for item_id, qty in need.items():
+            item = self.item(item_id)
+            avail = self.data["stock"].get(str(item_id), 0)
+            if qty > avail + 1e-9:
+                shortages.append(
+                    f"• {item['name']}: нужно {fmt_qty(qty)}, "
+                    f"на складе {fmt_qty(avail)} {item['unit']}")
+        if shortages:
+            messagebox.showwarning(
+                "Учёт СИЗ",
+                "На складе не хватает:\n\n" + "\n".join(shortages)
+                + "\n\nСписание НЕ выполнено. Оформите приход на вкладке "
+                "«Склад» и повторите.")
+            return
+        today = date.today()
+        written = []
+        for item_id, qty in need.items():
+            item = self.item(item_id)
+            key = str(item_id)
+            self.data["stock"][key] = round(self.data["stock"][key] - qty, 2)
+            written.append(f"• {item['name']}: {fmt_qty(qty)} {item['unit']}")
+        emps = {e["id"]: e for e in self.data["employees"]}
+        for emp_id, item_id, qty in self.stm_rows:
+            item = self.item(item_id)
+            emp = emps.get(emp_id)
+            if emp is None:
+                continue
+            period = self.norm_period_for(emp.get("position", ""), item_id) \
+                or item["period_months"]
+            due = add_months(today, period)
+            self.data["issues"].append(
+                {"id": next_id(self.data), "employee_id": emp_id,
+                 "item_id": item_id, "size": "", "qty": qty,
+                 "date": today.isoformat(), "due": due.isoformat(),
+                 "returned": False})
+        save_data(self.data)
+        self.refresh_all()
+        self.stm_wo_btn.config(state="disabled")
+        messagebox.showinfo(
+            "Учёт СИЗ",
+            "Списано со склада:\n" + "\n".join(written)
+            + "\n\nЗаписи выдач созданы (вкладка «Выдача и возврат»), "
+            "сроки замены проставлены. Повторное списание по этой "
+            "ведомости заблокировано.")
 
     def generate_statement(self):
         if not self.stm_rows:
