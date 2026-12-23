@@ -1427,7 +1427,9 @@ class App(tk.Tk):
             return
         win = tk.Toplevel(self)
         win.title("Ведомость на подпись")
-        win.geometry("780x680")
+        sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+        w, h = int(sw * 0.6), int(sh * 0.6)
+        win.geometry(f"{w}x{h}+{(sw - w) // 2}+{max((sh - h) // 4, 0)}")
         win.minsize(700, 620)
         win.configure(bg=BG)
         win.transient(self)
@@ -1565,10 +1567,25 @@ class App(tk.Tk):
         frame.pack(fill="both", expand=True, padx=12, pady=6)
         ttk.Button(btns, text="Удалить выбранную строку", style="Danger.TButton",
                    command=self.stm_del_row).pack(side="left")
+        self.stm_max_btn = ttk.Button(btns, text="На весь экран",
+                                      command=lambda: self.stm_toggle_max(win))
+        self.stm_max_btn.pack(side="right", padx=(0, 8))
         ttk.Button(btns, text="Сформировать и открыть для печати",
                    style="Accent.TButton",
                    command=self.generate_statement).pack(side="right")
         win.bind("<Button-1>", lambda e: self._stm_hide_popup())
+
+    def stm_toggle_max(self, win):
+        """Кнопка «На весь экран»: разворачивает/возвращает окно ведомости."""
+        try:
+            if win.state() == "zoomed":
+                win.state("normal")
+                self.stm_max_btn.config(text="На весь экран")
+            else:
+                win.state("zoomed")
+                self.stm_max_btn.config(text="Свернуть в окно")
+        except tk.TclError:
+            pass
 
     def _stm_attach(self, parent, combo, var, all_values):
         """Список-подсказка прямо в форме под полем: отдельное окно не
