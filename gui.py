@@ -1271,6 +1271,9 @@ class App(tk.Tk):
         win.configure(bg=BG)
         win.transient(self)
         win.grab_set()
+        self.stm_win = win
+        self.stm_pop = None
+        self.stm_active_var = None
         self.stm_rows = []
         self.stm_emp_all = [e["fio"] for e in self.sorted_employees()]
         self.stm_item_all = [i["name"] for i in self.data["items"]]
@@ -1279,28 +1282,24 @@ class App(tk.Tk):
         top.pack(fill="x", padx=12, pady=(12, 6))
         self.stm_emp = ttk.Combobox(top)
         self.stm_emp.pack(side="left", fill="x", expand=True, padx=10, pady=8)
-        self.stm_emp["values"] = self.stm_emp_all
         self.stm_emp_var = tk.StringVar()
         self.stm_emp.configure(textvariable=self.stm_emp_var)
         self.stm_emp_var.trace_add(
-            "write", lambda *a: self._stm_filter(
+            "write", lambda *a: self._stm_update_popup(
                 self.stm_emp_var, self.stm_emp, self.stm_emp_all))
-        self.stm_emp.bind("<KeyRelease>",
-                          lambda e: self._stm_autocomplete(e, self.stm_emp))
+        self.stm_emp.bind("<Escape>", lambda e: self._stm_hide_popup())
         mid = ttk.LabelFrame(
             win, text=" 2. СИЗ к выдаче — начните вводить название, количество ")
         mid.pack(fill="x", padx=12, pady=6)
         ttk.Label(mid, text="СИЗ:").pack(side="left", padx=(10, 4))
         self.stm_item = ttk.Combobox(mid)
         self.stm_item.pack(side="left", fill="x", expand=True, padx=(0, 8))
-        self.stm_item["values"] = self.stm_item_all
         self.stm_item_var = tk.StringVar()
         self.stm_item.configure(textvariable=self.stm_item_var)
         self.stm_item_var.trace_add(
-            "write", lambda *a: self._stm_filter(
+            "write", lambda *a: self._stm_update_popup(
                 self.stm_item_var, self.stm_item, self.stm_item_all))
-        self.stm_item.bind("<KeyRelease>",
-                           lambda e: self._stm_autocomplete(e, self.stm_item))
+        self.stm_item.bind("<Escape>", lambda e: self._stm_hide_popup())
         ttk.Label(mid, text="Кол-во:").pack(side="left", padx=(0, 4))
         self.stm_qty = ttk.Entry(mid, width=8)
         self.stm_qty.insert(0, "1")
@@ -1318,33 +1317,60 @@ class App(tk.Tk):
         ttk.Button(btns, text="Сформировать и открыть для печати",
                    style="Accent.TButton",
                    command=self.generate_statement).pack(side="right")
+        win.bind("<Button-1>", lambda e: self._stm_hide_popup())
 
-    def _stm_autocomplete(self, event, combo):
-        """Автопоказ списка подсказок при наборе — без нажатия на стрелочку."""
-        if event.keysym in ("Return", "Escape", "Tab", "Up", "Down",
-                            "Left", "Right", "Home", "End", "Delete",
-                            "BackSpace") \
-                or event.keysym.startswith(("Shift", "Control", "Alt")):
-            return
-        try:
-            values = combo["values"]
-        except tk.TclError:
-            return
-        if not values:
-            return
-        try:
-            combo.tk.call("ttk::combobox::Post", combo)
-        except tk.TclError:
-            combo.event_generate("<Down>", when="tail")
-
-    @staticmethod
-    def _stm_filter(var, combo, all_values):
-        """Живой поиск: при вводе список значений сужается до подходящих."""
+    def _stm_update_popup(self, var, combo, all_values):
+        """Живой поиск: список-подсказка под полем при вводе, без стрелочки."""
         query = var.get().strip().lower()
         if not query:
             combo["values"] = all_values
-        else:
-            combo["values"] = [v for v in all_values if query in v.lower()]
+            self._stm_hide_popup()
+            return
+        filtered = [v for v in all_values if query in v.lower()]
+        combo["values"] = filtered
+        if query in {v.lower() for v in all_values}:
+            self._stm_hide_popup()
+            return
+        self._stm_show_popup(combo, var, filtered)
+
+    def _stm_show_popup(self, combo, var, values):
+        if not values:
+            self._stm_hide_popup()
+            return
+        if self.stm_pop is None or not self.stm_pop.winfo_exists():
+            pop = tk.Toplevel(self.stm_win)
+            pop.wm_overrideredirect(True)
+            lb = tk.Listbox(pop, activestyle="none", highlightthickness=0,
+                            borderwidth=1, relief="solid",
+                            font=("Segoe UI", 10))
+            lb.pack(fill="both", expand=True)
+            lb.bind("<ButtonRelease-1>", self._stm_pick)
+            self.stm_pop = pop
+            self.stm_list = lb
+        lb = self.stm_list
+        lb.delete(0, "end")
+        for v in values:
+            lb.insert("end", v)
+        lb.configure(height=min(len(values), 8),
+                     width=min(max(max(len(v) for v in values) + 4, 25), 60))
+        x = combo.winfo_rootx()
+        y = combo.winfo_rooty() + combo.winfo_height()
+        self.stm_pop.wm_geometry(f"+{x}+{y}")
+        self.stm_active_var = var
+        self.stm_pop.deiconify()
+        self.stm_pop.lift()
+
+    def _stm_hide_popup(self, event=None):
+        if self.stm_pop is not None and self.stm_pop.winfo_exists():
+            self.stm_pop.withdraw()
+
+    def _stm_pick(self, event=None):
+        sel = self.stm_list.curselection()
+        if not sel:
+            return
+        value = self.stm_list.get(sel[0])
+        self._stm_hide_popup()
+        self.stm_active_var.set(value)
 
     def _stm_match(self, text, objects, name_field):
         """Точное совпадение или единственное частичное — иначе None."""
