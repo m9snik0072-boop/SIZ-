@@ -228,8 +228,8 @@ def _docx_cell(paras, width, shade="", valign="center", direction=""):
 
 def _docx_sign_line(label, fio):
     """Строка подписи: подпись и ФИО одной строкой у правого края."""
-    ppr = ('<w:pPr><w:jc w:val="right"/>'
-           '<w:spacing w:before="240"/></w:pPr>')
+    ppr = ('<w:pPr><w:spacing w:before="240"/>'
+           '<w:jc w:val="right"/></w:pPr>')
     text = f"{label} ____________________ {short_fio(fio)}" if fio \
         else f"{label} ____________________"
     return f"<w:p>{ppr}{_docx_run(text)}</w:p>"
@@ -1443,8 +1443,10 @@ class App(tk.Tk):
         saved_frm.pack(fill="x", padx=12, pady=(12, 6))
         self.stm_saved_cb = ttk.Combobox(saved_frm, state="readonly")
         self.stm_saved_cb["values"] = [
-            f"от {s['date']} — сотрудников: "
-            f"{len({r[0] for r in s['rows']})}, строк: {len(s['rows'])}"
+            f"{s.get('title', 'Ведомость')} — от {fmt_date(s['date'])} — "
+            f"{'; '.join(s.get('deps', [])) or 'без подразделений'} — "
+            f"сотрудников: {len({r[0] for r in s['rows']})}, "
+            f"строк: {len(s['rows'])}"
             for s in self.stm_saved]
         self.stm_saved_cb.pack(side="left", fill="x", expand=True, padx=(10, 8))
         ttk.Button(saved_frm, text="Загрузить", style="Accent.TButton",
@@ -1735,7 +1737,7 @@ class App(tk.Tk):
         self._stm_deps_refresh()
         messagebox.showinfo(
             "Учёт СИЗ",
-            f"Загружена ведомость от {saved['date']}: строк {added}.\n"
+            f"Загружена ведомость от {fmt_date(saved['date'])}: строк {added}.\n"
             f"Можно менять (копировать другим сотрудникам, убирать, "
             f"добавлять) и сформировать заново.")
 
