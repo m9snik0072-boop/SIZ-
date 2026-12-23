@@ -37,8 +37,8 @@ else:
 
 BG = "#f4f6fb"
 HEADER_BG = "#1e3a8a"
-ACCENT = "#2563eb"
-ACCENT_DARK = "#1d4ed8"
+ACCENT = "#009F4F"
+ACCENT_DARK = "#005038"
 TAB_BG = "#e2e8f0"
 HEAD_BG = "#dbe4f0"
 OK_BG = "#dcfce7"
@@ -485,7 +485,7 @@ class App(tk.Tk):
         style.configure("Accent.TButton", font=("Segoe UI", 10, "bold"),
                         background=ACCENT, foreground="white", padding=(16, 6))
         style.map("Accent.TButton",
-                  background=[("active", ACCENT_DARK), ("disabled", "#93c5fd")],
+                  background=[("active", ACCENT_DARK), ("disabled", "#8fd6b0")],
                   foreground=[("active", "white"), ("disabled", "white")])
         style.configure("Danger.TButton", foreground="#b91c1c")
         style.configure("TLabelframe", background=BG)
