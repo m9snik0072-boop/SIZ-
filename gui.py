@@ -1283,7 +1283,7 @@ class App(tk.Tk):
         self.stm_emp.pack(side="left", fill="x", expand=True, padx=10, pady=8)
         self.stm_emp_var = tk.StringVar()
         self.stm_emp.configure(textvariable=self.stm_emp_var)
-        self._stm_attach(self.stm_emp, self.stm_emp_var, self.stm_emp_all)
+        self._stm_attach(win, self.stm_emp, self.stm_emp_var, self.stm_emp_all)
         mid = ttk.LabelFrame(
             win, text=" 2. СИЗ к выдаче — начните вводить название, количество ")
         mid.pack(fill="x", padx=12, pady=6)
@@ -1292,7 +1292,7 @@ class App(tk.Tk):
         self.stm_item.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self.stm_item_var = tk.StringVar()
         self.stm_item.configure(textvariable=self.stm_item_var)
-        self._stm_attach(self.stm_item, self.stm_item_var, self.stm_item_all)
+        self._stm_attach(win, self.stm_item, self.stm_item_var, self.stm_item_all)
         ttk.Label(mid, text="Кол-во:").pack(side="left", padx=(0, 4))
         self.stm_qty = ttk.Entry(mid, width=8)
         self.stm_qty.insert(0, "1")
@@ -1312,10 +1312,11 @@ class App(tk.Tk):
                    command=self.generate_statement).pack(side="right")
         win.bind("<Button-1>", lambda e: self._stm_hide_popup())
 
-    def _stm_attach(self, combo, var, all_values):
-        """Список-подсказка внутри того же окна: новое окно не создаётся,
-        фокус остаётся в поле ввода — клавиатура не перехватывается."""
-        lb = tk.Listbox(combo, exportselection=False, activestyle="none",
+    def _stm_attach(self, win, combo, var, all_values):
+        """Список-подсказка в окне диалога (in_= под полем): отдельное окно
+        не создаётся, фокус остаётся в поле — клавиатура не перехватывается,
+        а сам список не обрезается, потому что его родитель — окно."""
+        lb = tk.Listbox(win, exportselection=False, activestyle="none",
                         highlightthickness=1, borderwidth=1, relief="solid",
                         font=("Segoe UI", 10))
         lb.bind("<Button-1>", lambda e: "break")
@@ -1349,7 +1350,7 @@ class App(tk.Tk):
         for v in values:
             lb.insert("end", v)
         lb.configure(height=min(len(values), 6))
-        lb.place(x=0, rely=1.0, y=2, relwidth=1.0)
+        lb.place(in_=combo, x=0, rely=1.0, y=2, relwidth=1.0)
         lb.lift()
         self.stm_active_var = var
 
