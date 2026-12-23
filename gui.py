@@ -130,6 +130,18 @@ def _qty_short(v):
     return s or "0"
 
 
+def short_fio(fio: str) -> str:
+    """'Иванов Иван Иванович' -> 'Иванов И.И.' (фамилия + инициалы)."""
+    parts = (fio or "").strip().split()
+    if not parts:
+        return ""
+    fam = parts[0]
+    inits = ""
+    for p in parts[1:]:
+        inits += p if p.endswith(".") else f"{p[0].upper()}."
+    return f"{fam} {inits}".strip()
+
+
 def statement_matrix(data, pairs):
     """Матрица ведомости из строк (emp_id, item_id, qty): строки — сотрудники
     (по алфавиту), столбцы — СИЗ в порядке номенклатуры. В ячейке — сумма
@@ -152,7 +164,7 @@ def statement_matrix(data, pairs):
     rows = []
     for num, eid in enumerate(emp_ids, start=1):
         e = emps[eid]
-        row = [num, e["fio"], e.get("tab", ""), e.get("position", "")]
+        row = [num, short_fio(e["fio"]), e.get("tab", ""), e.get("position", "")]
         for it in item_ids:
             row.append(cells.get((eid, it)))
         rows.append(row)
@@ -215,13 +227,12 @@ def _docx_cell(paras, width, shade="", valign="center", direction=""):
 
 
 def _docx_sign_line(label, fio):
-    """Строка 'Подпись ... ФИО': подпись слева, ФИО у правого края."""
-    ppr = ('<w:pPr><w:spacing w:before="240"/>'
-           '<w:tabs><w:tab w:val="right" w:pos="15138"/></w:tabs></w:pPr>')
-    runs = (_docx_run(f"{label} ____________________")
-            + "<w:r><w:tab/></w:r>"
-            + (_docx_run(fio) if fio else ""))
-    return f"<w:p>{ppr}{runs}</w:p>"
+    """Строка подписи: подпись и ФИО одной строкой у правого края."""
+    ppr = ('<w:pPr><w:jc w:val="right"/>'
+           '<w:spacing w:before="240"/></w:pPr>')
+    text = f"{label} ____________________ {short_fio(fio)}" if fio \
+        else f"{label} ____________________"
+    return f"<w:p>{ppr}{_docx_run(text)}</w:p>"
 
 
 def _write_statement_docx(path, items, rows, title, period, deps, made_by,
