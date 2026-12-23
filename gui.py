@@ -338,6 +338,32 @@ def _open_statement_file(path):
     webbrowser.open(Path(path).as_uri())
 
 
+def _enable_max_box(win):
+    """Включает стандартные кнопки заголовка «свернуть/развернуть» у
+    диалогового окна (у Toplevel в Windows они по умолчанию отключены).
+    Крестик «закрыть» есть всегда, он тоже станет активным для разворота."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        hwnd = user32.GetParent(win.winfo_id())
+        if not hwnd:
+            return
+        GWL_STYLE = -16
+        WS_MINIMIZEBOX, WS_MAXIMIZEBOX = 0x00020000, 0x00010000
+        style = user32.GetWindowLongW(hwnd, GWL_STYLE)
+        user32.SetWindowLongW(hwnd, GWL_STYLE,
+                              style | WS_MINIMIZEBOX | WS_MAXIMIZEBOX)
+        SWP_FRAMECHANGED, SWP_NOSIZE = 0x0020, 0x0001
+        SWP_NOMOVE, SWP_NOZORDER = 0x0002, 0x0004
+        user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0,
+                            SWP_FRAMECHANGED | SWP_NOSIZE | SWP_NOMOVE
+                            | SWP_NOZORDER)
+    except Exception:
+        pass
+
+
 # ------------------------------ импорт таблиц ------------------------------
 
 def _h(v):
@@ -1431,6 +1457,8 @@ class App(tk.Tk):
         w, h = int(sw * 0.6), int(sh * 0.6)
         win.geometry(f"{w}x{h}+{(sw - w) // 2}+{max((sh - h) // 4, 0)}")
         win.minsize(700, 620)
+        win.update_idletasks()
+        _enable_max_box(win)
         win.configure(bg=BG)
         win.transient(self)
         win.grab_set()
@@ -1567,25 +1595,10 @@ class App(tk.Tk):
         frame.pack(fill="both", expand=True, padx=12, pady=6)
         ttk.Button(btns, text="Удалить выбранную строку", style="Danger.TButton",
                    command=self.stm_del_row).pack(side="left")
-        self.stm_max_btn = ttk.Button(btns, text="На весь экран",
-                                      command=lambda: self.stm_toggle_max(win))
-        self.stm_max_btn.pack(side="right", padx=(0, 8))
         ttk.Button(btns, text="Сформировать и открыть для печати",
                    style="Accent.TButton",
                    command=self.generate_statement).pack(side="right")
         win.bind("<Button-1>", lambda e: self._stm_hide_popup())
-
-    def stm_toggle_max(self, win):
-        """Кнопка «На весь экран»: разворачивает/возвращает окно ведомости."""
-        try:
-            if win.state() == "zoomed":
-                win.state("normal")
-                self.stm_max_btn.config(text="На весь экран")
-            else:
-                win.state("zoomed")
-                self.stm_max_btn.config(text="Свернуть в окно")
-        except tk.TclError:
-            pass
 
     def _stm_attach(self, parent, combo, var, all_values):
         """Список-подсказка прямо в форме под полем: отдельное окно не
