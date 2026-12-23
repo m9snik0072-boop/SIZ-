@@ -116,6 +116,14 @@ def parse_date(s: str):
         return None
 
 
+def fmt_date(s: str) -> str:
+    """'2027-02-01' -> '01.02.2027' (формат ДД.ММ.ГГГГ для показа)."""
+    try:
+        return date.fromisoformat((s or "").strip()).strftime("%d.%m.%Y")
+    except ValueError:
+        return s or ""
+
+
 def _qty_short(v):
     """1.00 -> 1, 2.50 -> 2.5, 0.05 -> 0.05 (для ячеек ведомости)."""
     s = fmt_qty(v).rstrip("0").rstrip(".")
@@ -206,7 +214,18 @@ def _docx_cell(paras, width, shade="", valign="center", direction=""):
             f'{dir_xml}<w:vAlign w:val="{valign}"/></w:tcPr>{paras}</w:tc>')
 
 
-def _write_statement_docx(path, items, rows, made):
+def _docx_sign_line(label, fio):
+    """Строка 'Подпись ... ФИО': подпись слева, ФИО у правого края."""
+    ppr = ('<w:pPr><w:spacing w:before="240"/>'
+           '<w:tabs><w:tab w:val="right" w:pos="15138"/></w:tabs></w:pPr>')
+    runs = (_docx_run(f"{label} ____________________")
+            + "<w:r><w:tab/></w:r>"
+            + (_docx_run(fio) if fio else ""))
+    return f"<w:p>{ppr}{runs}</w:p>"
+
+
+def _write_statement_docx(path, items, rows, title, period, made_by,
+                          checked_by):
     """Собирает vedomost.docx (родной формат Word) без внешних модулей."""
     num_w, fio_w, tab_w, pos_w, sign_w = 620, 2600, 900, 2500, 1500
     item_w = max(700, (15138 - num_w - fio_w - tab_w - pos_w - sign_w)
@@ -239,13 +258,13 @@ def _write_statement_docx(path, items, rows, made):
                                 item_w)
         cells += _docx_cell(_docx_p(""), sign_w)
         trs.append(f"<w:tr>{cells}</w:tr>")
-    body = (_docx_p("ВЕДОМОСТЬ ВЫДАЧИ СИЗ", size=26, bold=True, center=True,
-                    after=120)
+    body = (_docx_p(title, size=26, bold=True, center=True, after=60)
+            + (_docx_p(period, center=True, after=120) if period
+               else _docx_p("", after=120))
             + f'<w:tbl>{tblpr}<w:tblGrid>{grid}</w:tblGrid>{"".join(trs)}</w:tbl>'
             + _docx_p("", after=120)
-            + _docx_p(f"Составлена: {made}")
-            + _docx_p("СИЗ выдал: ____________________ "
-                      "(должность, Ф И О, подпись)"))
+            + _docx_sign_line("Составил:", made_by)
+            + _docx_sign_line("Проверил: Представитель ООТ", checked_by))
     sect = ('<w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/>'
             '<w:pgMar w:top="850" w:right="850" w:bottom="850" w:left="850" '
             'w:header="567" w:footer="567" w:gutter="0"/></w:sectPr>')
@@ -1128,17 +1147,18 @@ class App(tk.Tk):
                 continue
             due = parse_date(i.get("due", ""))
             if due and due < today:
-                tag, state = ("overdue", f"ПРОСРОЧЕНО с {i['due']}")
+                tag, state = ("overdue", f"ПРОСРОЧЕНО с {fmt_date(i['due'])}")
             elif due and due <= soon:
-                tag, state = ("soon", f"заменить до {i['due']}")
+                tag, state = ("soon", f"заменить до {fmt_date(i['due'])}")
             else:
                 tag = ("odd",) if n % 2 else ()
-                state = f"срок {i['due']}"
+                state = f"срок {fmt_date(i['due'])}"
             self.tree_issues.insert("", "end", iid=str(i["id"]), tags=(tag,),
                                     values=(self.employee_name(i["employee_id"]),
                                             self.item_name(i["item_id"]),
                                             i.get("size", ""), fmt_qty(i["qty"]),
-                                            i["date"], i.get("due", "?"), state))
+                                            fmt_date(i["date"]),
+                                            fmt_date(i.get("due", "")), state))
         emp_choices = [e["fio"] for e in self.sorted_employees()]
         self.issue_emp["values"] = emp_choices
         if emp_choices and self.issue_emp.current() == -1:
@@ -1199,7 +1219,7 @@ class App(tk.Tk):
         self.refresh_all()
         messagebox.showinfo("Учёт СИЗ",
                             f"Выдано {emp['fio']}: {item['name']} x{fmt_qty(qty)}.\n"
-                            f"Следующая выдача (замена) не позднее {due.isoformat()}.")
+                            f"Следующая выдача (замена) не позднее {fmt_date(due.isoformat())}.")
 
     def do_return(self):
         sel = self.tree_issues.selection()
@@ -1313,11 +1333,11 @@ class App(tk.Tk):
             siz = self.item_name(i["item_id"]) + (f" ({size})" if size else "")
             emp = self.employee_name(i["employee_id"])
             if due < today:
-                rows.append((due, f"ПРОСРОЧЕНО с {i['due']}", "overdue", emp, siz, fmt_qty(i["qty"])))
+                rows.append((due, f"ПРОСРОЧЕНО с {fmt_date(i['due'])}", "overdue", emp, siz, fmt_qty(i["qty"])))
             elif due <= soon:
-                rows.append((due, f"заменить до {i['due']}", "soon", emp, siz, fmt_qty(i["qty"])))
+                rows.append((due, f"заменить до {fmt_date(i['due'])}", "soon", emp, siz, fmt_qty(i["qty"])))
             else:
-                rows.append((due, f"срок {i['due']}", "", emp, siz, fmt_qty(i["qty"])))
+                rows.append((due, f"срок {fmt_date(i['due'])}", "", emp, siz, fmt_qty(i["qty"])))
         if not rows:
             self.tree_report.insert("", "end", values=("Активных выдач нет.", "", "", ""))
             return
@@ -1345,11 +1365,11 @@ class App(tk.Tk):
         for i in sorted(rows, key=lambda x: x["date"]):
             size = i.get("size", "")
             item = self.item_name(i["item_id"]) + (f" ({size})" if size else "")
-            state = ("возвращено " + i.get("return_date", "")
+            state = ("возвращено " + fmt_date(i.get("return_date", ""))
                      if i.get("returned") else "на руках")
             self.tree_report.insert("", "end",
-                                    values=(i["date"], item,
-                                            f"x{fmt_qty(i['qty'])}, до {i.get('due', '?')}", state))
+                                    values=(fmt_date(i["date"]), item,
+                                            f"x{fmt_qty(i['qty'])}, до {fmt_date(i.get('due', ''))}", state))
 
     def export_csv(self):
         children = self.tree_report.get_children()
@@ -1406,6 +1426,41 @@ class App(tk.Tk):
         self.stm_saved_cb.pack(side="left", fill="x", expand=True, padx=(10, 8))
         ttk.Button(saved_frm, text="Загрузить", style="Accent.TButton",
                    command=self.stm_load_saved).pack(side="left", padx=(0, 10))
+        head_frm = ttk.LabelFrame(win, text=" Шапка ведомости ")
+        head_frm.pack(fill="x", padx=12, pady=(6, 6))
+        row_h1 = ttk.Frame(head_frm)
+        row_h1.pack(fill="x", pady=(6, 3))
+        ttk.Label(row_h1, text="Заголовок:").pack(side="left", padx=(10, 4))
+        self.stm_title_var = tk.StringVar(value="Ведомость на выдачу перчаток")
+        ttk.Entry(row_h1, textvariable=self.stm_title_var).pack(
+            side="left", fill="x", expand=True, padx=(0, 10))
+        row_h2 = ttk.Frame(head_frm)
+        row_h2.pack(fill="x", pady=3)
+        ttk.Label(row_h2, text="Период: за").pack(side="left", padx=(10, 4))
+        self.stm_month = ttk.Combobox(row_h2, state="readonly", width=12)
+        self.stm_month["values"] = ["Январь", "Февраль", "Март", "Апрель",
+                                    "Май", "Июнь", "Июль", "Август",
+                                    "Сентябрь", "Октябрь", "Ноябрь",
+                                    "Декабрь"]
+        self.stm_month.current(date.today().month - 1)
+        self.stm_month.pack(side="left", padx=(0, 4))
+        ttk.Label(row_h2, text="год:").pack(side="left", padx=(0, 4))
+        self.stm_year = ttk.Combobox(row_h2, state="readonly", width=7)
+        self.stm_year["values"] = [str(y) for y in
+                                   range(date.today().year - 2,
+                                         date.today().year + 3)]
+        self.stm_year.current(2)
+        self.stm_year.pack(side="left")
+        row_h3 = ttk.Frame(head_frm)
+        row_h3.pack(fill="x", pady=(3, 6))
+        ttk.Label(row_h3, text="Составил (ФИО):").pack(side="left", padx=(10, 4))
+        self.stm_made_by = ttk.Combobox(row_h3)
+        self.stm_made_by["values"] = self.stm_emp_all
+        self.stm_made_by.pack(side="left", fill="x", expand=True, padx=(0, 12))
+        ttk.Label(row_h3, text="Проверил — ООТ (ФИО):").pack(side="left", padx=(0, 4))
+        self.stm_checked_by = ttk.Combobox(row_h3)
+        self.stm_checked_by["values"] = self.stm_emp_all
+        self.stm_checked_by.pack(side="left", fill="x", expand=True, padx=(0, 10))
         top = ttk.LabelFrame(
             win, text=" 1. Сотрудник — выберите из списка или начните вводить ФИО ")
         top.pack(fill="x", padx=12, pady=(6, 6))
@@ -1576,6 +1631,14 @@ class App(tk.Tk):
                                          self.item_name(item_id),
                                          _qty_short(qty)))
             added += 1
+        if "title" in saved:
+            self.stm_title_var.set(saved["title"] or "Ведомость на выдачу перчаток")
+        if saved.get("month"):
+            self.stm_month.set(saved["month"])
+        if saved.get("year"):
+            self.stm_year.set(saved["year"])
+        self.stm_made_by.set(saved.get("made_by", "") or "")
+        self.stm_checked_by.set(saved.get("checked_by", "") or "")
         messagebox.showinfo(
             "Учёт СИЗ",
             f"Загружена ведомость от {saved['date']}: строк {added}.\n"
@@ -1635,14 +1698,23 @@ class App(tk.Tk):
                 "Учёт СИЗ",
                 "Добавьте хотя бы одну строку: сотрудник + СИЗ.")
             return
+        title = self.stm_title_var.get().strip() or "Ведомость на выдачу СИЗ"
+        month = self.stm_month.get().strip()
+        year = self.stm_year.get().strip()
+        period = (f"за {month.lower()} {year} г."
+                  if month or year else "")
+        made_by = self.stm_made_by.get().strip()
+        checked_by = self.stm_checked_by.get().strip()
         items, rows = statement_matrix(self.data, self.stm_rows)
         path = os.path.join(os.path.dirname(DATA_FILE), "vedomost.docx")
         self.data["statements"].append(
             {"id": next_id(self.data), "date": date.today().isoformat(),
-             "rows": [[e, i, q] for e, i, q in self.stm_rows]})
+             "rows": [[e, i, q] for e, i, q in self.stm_rows],
+             "title": title, "month": month, "year": year,
+             "made_by": made_by, "checked_by": checked_by})
         save_data(self.data)
-        _write_statement_docx(path, items, rows,
-                              date.today().strftime("%d.%m.%Y"))
+        _write_statement_docx(path, items, rows, title, period, made_by,
+                              checked_by)
         _open_statement_file(path)
         messagebox.showinfo(
             "Учёт СИЗ",
