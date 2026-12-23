@@ -1272,20 +1272,31 @@ class App(tk.Tk):
         win.transient(self)
         win.grab_set()
         self.stm_rows = []
+        self.stm_emp_all = [e["fio"] for e in self.sorted_employees()]
+        self.stm_item_all = [i["name"] for i in self.data["items"]]
         top = ttk.LabelFrame(
             win, text=" 1. Сотрудник — выберите из списка или начните вводить ФИО ")
         top.pack(fill="x", padx=12, pady=(12, 6))
-        self.stm_emp = ttk.Combobox(
-            top, values=[e["fio"] for e in self.sorted_employees()])
+        self.stm_emp = ttk.Combobox(top)
         self.stm_emp.pack(side="left", fill="x", expand=True, padx=10, pady=8)
+        self.stm_emp["values"] = self.stm_emp_all
+        self.stm_emp_var = tk.StringVar()
+        self.stm_emp.configure(textvariable=self.stm_emp_var)
+        self.stm_emp_var.trace_add(
+            "write", lambda *a: self._stm_filter(
+                self.stm_emp_var, self.stm_emp, self.stm_emp_all))
         mid = ttk.LabelFrame(
-            win, text=" 2. СИЗ к выдаче — поиск по названию или список, количество ")
+            win, text=" 2. СИЗ к выдаче — начните вводить название, количество ")
         mid.pack(fill="x", padx=12, pady=6)
         ttk.Label(mid, text="СИЗ:").pack(side="left", padx=(10, 4))
-        self.stm_item = ttk.Combobox(
-            mid, values=[f"№{i['id']} {i['name']} ({i['unit']})"
-                         for i in self.data["items"]])
+        self.stm_item = ttk.Combobox(mid)
         self.stm_item.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.stm_item["values"] = self.stm_item_all
+        self.stm_item_var = tk.StringVar()
+        self.stm_item.configure(textvariable=self.stm_item_var)
+        self.stm_item_var.trace_add(
+            "write", lambda *a: self._stm_filter(
+                self.stm_item_var, self.stm_item, self.stm_item_all))
         ttk.Label(mid, text="Кол-во:").pack(side="left", padx=(0, 4))
         self.stm_qty = ttk.Entry(mid, width=8)
         self.stm_qty.insert(0, "1")
@@ -1304,42 +1315,42 @@ class App(tk.Tk):
                    style="Accent.TButton",
                    command=self.generate_statement).pack(side="right")
 
-    def _stm_match_emp(self, text):
-        t = (text or "").strip().lower()
-        return next((e for e in self.data["employees"]
-                     if e["fio"].strip().lower() == t), None)
+    @staticmethod
+    def _stm_filter(var, combo, all_values):
+        """Живой поиск: при вводе список значений сужается до подходящих."""
+        query = var.get().strip().lower()
+        if not query:
+            combo["values"] = all_values
+        else:
+            combo["values"] = [v for v in all_values if query in v.lower()]
 
-    def _stm_match_item(self, text):
-        t = (text or "").strip()
-        if t.startswith("№"):
-            tail = t[1:]
-            digits = ""
-            for ch in tail:
-                if ch.isdigit():
-                    digits += ch
-                else:
-                    break
-            if digits and tail[len(digits):].startswith(" "):
-                item = self.item(int(digits))
-                if item:
-                    return item
-        low = t.lower()
-        match = next((i for i in self.data["items"]
-                      if i["name"].strip().lower() == low), None)
-        return match
+    def _stm_match(self, text, objects, name_field):
+        """Точное совпадение или единственное частичное — иначе None."""
+        t = (text or "").strip().lower()
+        if not t:
+            return None
+        exact = [o for o in objects if o[name_field].strip().lower() == t]
+        if exact:
+            return exact[0]
+        part = [o for o in objects if t in o[name_field].strip().lower()]
+        return part[0] if len(part) == 1 else None
 
     def stm_add_row(self):
-        emp = self._stm_match_emp(self.stm_emp.get())
+        emp = self._stm_match(self.stm_emp_var.get(),
+                              self.data["employees"], "fio")
         if emp is None:
             messagebox.showwarning(
                 "Учёт СИЗ",
-                "Выберите сотрудника из списка или введите ФИО точно.")
+                "Сотрудник не найден (или совпадений несколько). Начните "
+                "вводить ФИО и выберите подходящее из появившегося списка.")
             return
-        item = self._stm_match_item(self.stm_item.get())
+        item = self._stm_match(self.stm_item_var.get(),
+                               self.data["items"], "name")
         if item is None:
             messagebox.showwarning(
                 "Учёт СИЗ",
-                "Выберите СИЗ из списка или введите наименование точно.")
+                "СИЗ не найдено (или совпадений несколько). Начните вводить "
+                "название и выберите подходящее из появившегося списка.")
             return
         qty_txt = self.stm_qty.get().strip()
         qty = parse_qty(qty_txt) if qty_txt else 1.0
@@ -1350,10 +1361,9 @@ class App(tk.Tk):
             return
         self.stm_rows.append((emp["id"], item["id"], qty))
         self.stm_tree.insert("", "end",
-                             values=(emp["fio"],
-                                     f"{item['name']} ({item['unit']})",
+                             values=(emp["fio"], item["name"],
                                      _qty_short(qty)))
-        self.stm_item.set("")
+        self.stm_item_var.set("")
         self.stm_qty.delete(0, "end")
         self.stm_qty.insert(0, "1")
 
