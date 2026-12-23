@@ -224,7 +224,7 @@ def _write_statement_docx(path, items, rows, made):
     for it in items:
         paras = (_docx_p(it["name"], size=18)
                  + _docx_p(f'({it["unit"]})', size=14))
-        hdr += _docx_cell(paras, item_w, shade="EEEEEE", direction="btLr")
+        hdr += _docx_cell(paras, item_w, shade="EEEEEE", direction="tbRl")
     hdr += _docx_cell(_docx_p("Подпись в получении", center=True, size=18),
                       sign_w, shade="EEEEEE")
     trs = [f"<w:tr><w:trPr><w:tblHeader/></w:trPr>{hdr}</w:tr>"]
