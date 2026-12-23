@@ -224,7 +224,7 @@ def _docx_sign_line(label, fio):
     return f"<w:p>{ppr}{runs}</w:p>"
 
 
-def _write_statement_docx(path, items, rows, title, period, made_by,
+def _write_statement_docx(path, items, rows, title, period, deps, made_by,
                           checked_by):
     """Собирает vedomost.docx (родной формат Word) без внешних модулей."""
     num_w, fio_w, tab_w, pos_w, sign_w = 620, 2600, 900, 2500, 1500
@@ -258,9 +258,12 @@ def _write_statement_docx(path, items, rows, title, period, made_by,
                                 item_w)
         cells += _docx_cell(_docx_p(""), sign_w)
         trs.append(f"<w:tr>{cells}</w:tr>")
-    body = (_docx_p(title, size=26, bold=True, center=True, after=60)
-            + (_docx_p(period, center=True, after=120) if period
-               else _docx_p("", after=120))
+    head = _docx_p(title, size=26, bold=True, center=True, after=60)
+    if period:
+        head += _docx_p(period, center=True, after=(60 if deps else 120))
+    if deps:
+        head += _docx_p(f"Подразделения: {deps}", center=True, after=120)
+    body = (head
             + f'<w:tbl>{tblpr}<w:tblGrid>{grid}</w:tblGrid>{"".join(trs)}</w:tbl>'
             + _docx_p("", after=120)
             + _docx_sign_line("Составил:", made_by)
@@ -495,6 +498,15 @@ class App(tk.Tk):
             if p and p.lower() not in seen:
                 seen.add(p.lower())
                 out.append(p)
+        return out
+
+    def departments(self):
+        seen, out = set(), []
+        for e in self.data["employees"]:
+            d = (e.get("dep") or "").strip()
+            if d and d.lower() not in seen:
+                seen.add(d.lower())
+                out.append(d)
         return out
 
     def sorted_employees(self):
@@ -1404,8 +1416,8 @@ class App(tk.Tk):
             return
         win = tk.Toplevel(self)
         win.title("Ведомость на подпись")
-        win.geometry("780x600")
-        win.minsize(700, 540)
+        win.geometry("780x680")
+        win.minsize(700, 620)
         win.configure(bg=BG)
         win.transient(self)
         win.grab_set()
@@ -1452,15 +1464,48 @@ class App(tk.Tk):
         self.stm_year.current(2)
         self.stm_year.pack(side="left")
         row_h3 = ttk.Frame(head_frm)
-        row_h3.pack(fill="x", pady=(3, 6))
+        row_h3.pack(fill="x", pady=3)
         ttk.Label(row_h3, text="Составил (ФИО):").pack(side="left", padx=(10, 4))
-        self.stm_made_by = ttk.Combobox(row_h3)
-        self.stm_made_by["values"] = self.stm_emp_all
-        self.stm_made_by.pack(side="left", fill="x", expand=True, padx=(0, 12))
+        made_wrap = ttk.Frame(row_h3)
+        made_wrap.pack(side="left", fill="x", expand=True, padx=(0, 12))
+        self.stm_made_by = ttk.Combobox(made_wrap)
+        self.stm_made_by.pack(fill="x")
+        self.stm_made_var = tk.StringVar()
+        self.stm_made_by.configure(textvariable=self.stm_made_var)
+        self._stm_attach(made_wrap, self.stm_made_by, self.stm_made_var,
+                         self.stm_emp_all)
         ttk.Label(row_h3, text="Проверил — ООТ (ФИО):").pack(side="left", padx=(0, 4))
-        self.stm_checked_by = ttk.Combobox(row_h3)
-        self.stm_checked_by["values"] = self.stm_emp_all
-        self.stm_checked_by.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        checked_wrap = ttk.Frame(row_h3)
+        checked_wrap.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        self.stm_checked_by = ttk.Combobox(checked_wrap)
+        self.stm_checked_by.pack(fill="x")
+        self.stm_checked_var = tk.StringVar()
+        self.stm_checked_by.configure(textvariable=self.stm_checked_var)
+        self._stm_attach(checked_wrap, self.stm_checked_by, self.stm_checked_var,
+                         self.stm_emp_all)
+        row_h4 = ttk.Frame(head_frm)
+        row_h4.pack(fill="x", pady=3)
+        ttk.Label(row_h4, text="Подразделение:").pack(side="left", padx=(10, 4))
+        dep_wrap = ttk.Frame(row_h4)
+        dep_wrap.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.stm_dep = ttk.Combobox(dep_wrap)
+        self.stm_dep.pack(fill="x")
+        self.stm_dep_var = tk.StringVar()
+        self.stm_dep.configure(textvariable=self.stm_dep_var)
+        self.stm_dep_all = self.departments()
+        self._stm_attach(dep_wrap, self.stm_dep, self.stm_dep_var,
+                         self.stm_dep_all)
+        ttk.Button(row_h4, text="Добавить подразделение", style="Accent.TButton",
+                   command=self.stm_add_dep).pack(side="left", padx=(0, 10))
+        row_h5 = ttk.Frame(head_frm)
+        row_h5.pack(fill="x", pady=(3, 6))
+        self.stm_deps = []
+        self.stm_deps_label = tk.Label(row_h5, text="Подразделения в ведомости: —",
+                                       bg=BG, fg=HEADER_BG, anchor="w",
+                                       font=("Segoe UI", 10, "bold"))
+        self.stm_deps_label.pack(side="left", fill="x", expand=True, padx=(10, 4))
+        ttk.Button(row_h5, text="Очистить список",
+                   command=self.stm_clear_deps).pack(side="left", padx=(0, 10))
         top = ttk.LabelFrame(
             win, text=" 1. Сотрудник — выберите из списка или начните вводить ФИО ")
         top.pack(fill="x", padx=12, pady=(6, 6))
@@ -1578,6 +1623,42 @@ class App(tk.Tk):
         part = [o for o in objects if t in o[name_field].strip().lower()]
         return part[0] if len(part) == 1 else None
 
+    def _stm_match_str(self, text, values):
+        """То же для простых строк (подразделения)."""
+        t = (text or "").strip().lower()
+        if not t:
+            return None
+        exact = [v for v in values if v.strip().lower() == t]
+        if exact:
+            return exact[0]
+        part = [v for v in values if t in v.strip().lower()]
+        return part[0] if len(part) == 1 else None
+
+    def stm_add_dep(self):
+        dep = self._stm_match_str(self.stm_dep_var.get(), self.stm_dep_all)
+        if dep is None:
+            messagebox.showwarning(
+                "Учёт СИЗ",
+                "Подразделение не найдено (или совпадений несколько). "
+                "Начните вводить название и выберите подходящее из списка.")
+            return
+        if dep in self.stm_deps:
+            messagebox.showwarning("Учёт СИЗ",
+                                   "Это подразделение уже добавлено.")
+            return
+        self.stm_deps.append(dep)
+        self._stm_deps_refresh()
+        self.stm_dep_var.set("")
+
+    def _stm_deps_refresh(self):
+        text = "; ".join(self.stm_deps) if self.stm_deps else "—"
+        self.stm_deps_label.config(
+            text=f"Подразделения в ведомости: {text}")
+
+    def stm_clear_deps(self):
+        self.stm_deps = []
+        self._stm_deps_refresh()
+
     def stm_add_row(self):
         emp = self._stm_match(self.stm_emp_var.get(),
                               self.data["employees"], "fio")
@@ -1637,8 +1718,10 @@ class App(tk.Tk):
             self.stm_month.set(saved["month"])
         if saved.get("year"):
             self.stm_year.set(saved["year"])
-        self.stm_made_by.set(saved.get("made_by", "") or "")
-        self.stm_checked_by.set(saved.get("checked_by", "") or "")
+        self.stm_made_var.set(saved.get("made_by", "") or "")
+        self.stm_checked_var.set(saved.get("checked_by", "") or "")
+        self.stm_deps = [d for d in saved.get("deps", []) if d]
+        self._stm_deps_refresh()
         messagebox.showinfo(
             "Учёт СИЗ",
             f"Загружена ведомость от {saved['date']}: строк {added}.\n"
@@ -1703,17 +1786,23 @@ class App(tk.Tk):
         year = self.stm_year.get().strip()
         period = (f"за {month.lower()} {year} г."
                   if month or year else "")
-        made_by = self.stm_made_by.get().strip()
-        checked_by = self.stm_checked_by.get().strip()
+        made_txt = self.stm_made_var.get().strip()
+        made_emp = self._stm_match(made_txt, self.data["employees"], "fio")
+        made_by = made_emp["fio"] if made_emp else made_txt
+        checked_txt = self.stm_checked_var.get().strip()
+        checked_emp = self._stm_match(checked_txt, self.data["employees"], "fio")
+        checked_by = checked_emp["fio"] if checked_emp else checked_txt
+        deps = "; ".join(self.stm_deps)
         items, rows = statement_matrix(self.data, self.stm_rows)
         path = os.path.join(os.path.dirname(DATA_FILE), "vedomost.docx")
         self.data["statements"].append(
             {"id": next_id(self.data), "date": date.today().isoformat(),
              "rows": [[e, i, q] for e, i, q in self.stm_rows],
              "title": title, "month": month, "year": year,
+             "deps": list(self.stm_deps),
              "made_by": made_by, "checked_by": checked_by})
         save_data(self.data)
-        _write_statement_docx(path, items, rows, title, period, made_by,
+        _write_statement_docx(path, items, rows, title, period, deps, made_by,
                               checked_by)
         _open_statement_file(path)
         messagebox.showinfo(
