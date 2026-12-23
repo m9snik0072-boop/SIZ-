@@ -36,11 +36,11 @@ else:
                              "siz_data.json")
 
 BG = "#f4f6fb"
-HEADER_BG = "#1e3a8a"
+HEADER_BG = "#009F4F"
 ACCENT = "#009F4F"
 ACCENT_DARK = "#005038"
 TAB_BG = "#e2e8f0"
-HEAD_BG = "#dbe4f0"
+HEAD_BG = "#d9f2e4"
 OK_BG = "#dcfce7"
 WARN_BG = "#fff2cc"
 BAD_BG = "#ffd9d9"
@@ -449,7 +449,7 @@ class App(tk.Tk):
                  bg=HEADER_BG, fg="white",
                  font=("Segoe UI", 14, "bold")).pack(side="left", padx=(16, 8))
         tk.Label(header, text="склад, выдача по нормам должности, сроки носки",
-                 bg=HEADER_BG, fg="#c7d5f0",
+                 bg=HEADER_BG, fg="#d9f2e4",
                  font=("Segoe UI", 10)).pack(side="left")
 
         nb = ttk.Notebook(self)
