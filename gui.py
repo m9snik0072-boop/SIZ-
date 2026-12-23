@@ -19,7 +19,7 @@ import webbrowser
 import zipfile
 import tkinter as tk
 import tkinter.font as tkfont
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
@@ -280,6 +280,61 @@ def _write_statement_docx(path, items, rows, title, period, deps, made_by,
             + _docx_sign_line("Составил:", made_by)
             + _docx_sign_line("Проверил: Представитель ООТ", checked_by))
     sect = ('<w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/>'
+            '<w:pgMar w:top="850" w:right="850" w:bottom="850" w:left="850" '
+            'w:header="567" w:footer="567" w:gutter="0"/></w:sectPr>')
+    document = (DOCX_XMLHDR
+                + '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                'wordprocessingml/2006/main">'
+                + f"<w:body>{body}{sect}</w:body></w:document>")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", DOCX_CONTENT_TYPES)
+        z.writestr("_rels/.rels", DOCX_RELS)
+        z.writestr("word/_rels/document.xml.rels", DOCX_EMPTY_RELS)
+        z.writestr("word/document.xml", document)
+
+
+def _write_sign_registry(path, stitle, period, deps, entries):
+    """Реестр подписания ведомости пропуском. entries — список кортежей
+    (фамилия с инициалами, таб. №, подразделение, дата-время подписания)."""
+    num_w, fio_w, tab_w, dep_w, time_w, sign_w = (620, 3000, 1000, 3000,
+                                                  3400, 2300)
+    borders = ('<w:tblBorders>' + "".join(
+        f'<w:{s} w:val="single" w:sz="4" w:color="000000"/>'
+        for s in ("top", "left", "bottom", "right", "insideH", "insideV"))
+        + '</w:tblBorders>')
+    tblpr = f'<w:tblPr><w:tblW w:w="0" w:type="auto"/>{borders}</w:tblPr>'
+    widths = [num_w, fio_w, tab_w, dep_w, time_w, sign_w]
+    grid = "".join(f'<w:gridCol w:w="{w}"/>' for w in widths)
+    hdr = (_docx_cell(_docx_p("№ п/п", center=True), num_w, shade="EEEEEE")
+           + _docx_cell(_docx_p("Ф И О", center=True), fio_w, shade="EEEEEE")
+           + _docx_cell(_docx_p("Таб. №", center=True), tab_w, shade="EEEEEE")
+           + _docx_cell(_docx_p("Подразделение", center=True), dep_w,
+                        shade="EEEEEE")
+           + _docx_cell(_docx_p("Дата и время подписания пропуском",
+                                center=True, size=18), time_w, shade="EEEEEE")
+           + _docx_cell(_docx_p("Личная подпись", center=True, size=18),
+                        sign_w, shade="EEEEEE"))
+    trs = [f"<w:tr><w:trPr><w:tblHeader/></w:trPr>{hdr}</w:tr>"]
+    for n, (fio, tabn, dep, when) in enumerate(entries, start=1):
+        trs.append(f"<w:tr>{_docx_cell(_docx_p(str(n), center=True), num_w)}"
+                   f"{_docx_cell(_docx_p(fio), fio_w)}"
+                   f"{_docx_cell(_docx_p(str(tabn)), tab_w)}"
+                   f"{_docx_cell(_docx_p(str(dep)), dep_w)}"
+                   f"{_docx_cell(_docx_p(when, center=True), time_w)}"
+                   f"{_docx_cell(_docx_p(''), sign_w)}</w:tr>")
+    head = (_docx_p("Реестр подписания ведомости", size=26, bold=True,
+                    center=True, after=60)
+            + _docx_p(f'к ведомости «{stitle}»', center=True,
+                      after=(60 if (period or deps) else 120)))
+    if period:
+        head += _docx_p(period, center=True, after=(60 if deps else 120))
+    if deps:
+        head += _docx_p(f"Подразделения: {deps}", center=True, after=120)
+    body = (head
+            + f'<w:tbl>{tblpr}<w:tblGrid>{grid}</w:tblGrid>{"".join(trs)}</w:tbl>'
+            + _docx_p("", after=120)
+            + _docx_sign_line("Составил:", ""))
+    sect = ('<w:sectPr><w:pgSz w:w="11906" w:h="16838"/>'
             '<w:pgMar w:top="850" w:right="850" w:bottom="850" w:left="850" '
             'w:header="567" w:footer="567" w:gutter="0"/></w:sectPr>')
     document = (DOCX_XMLHDR
@@ -597,8 +652,9 @@ class App(tk.Tk):
         frame, self.tree_emp = self._tree(tab, [("id", "№"), ("fio", "ФИО"),
                                                 ("tab", "Таб. №"),
                                                 ("pos", "Должность"),
-                                                ("dep", "Подразделение")],
-                                          widths=[60, 300, 90, 220, 220])
+                                                ("dep", "Подразделение"),
+                                                ("card", "№ пропуска")],
+                                          widths=[60, 280, 90, 200, 200, 140])
         btns = ttk.Frame(tab)
         btns.pack(side="bottom", fill="x", pady=(8, 0))
         self.emp_form = ttk.LabelFrame(tab, text=" Новый сотрудник ")
@@ -608,6 +664,7 @@ class App(tk.Tk):
         self.emp_tab = self._labeled_entry(self.emp_form, "Таб. №:")
         self.emp_pos = self._labeled_entry(self.emp_form, "Должность:")
         self.emp_dep = self._labeled_entry(self.emp_form, "Подразделение (цех, отдел):")
+        self.emp_card = self._labeled_entry(self.emp_form, "№ пропуска (карта СКУД):")
         self.editing_emp_id = None
         self.emp_save_btn = ttk.Button(btns, text="Добавить сотрудника",
                                        style="Accent.TButton",
@@ -638,7 +695,8 @@ class App(tk.Tk):
             tabs.append(e.get("tab", ""))
             self.tree_emp.insert("", "end", iid=str(e["id"]), tags=tag,
                                  values=(e["id"], e["fio"], e.get("tab", ""),
-                                         e.get("position", ""), e.get("dep", "")))
+                                         e.get("position", ""), e.get("dep", ""),
+                                         e.get("card", "")))
         self._fit_column(self.tree_emp, "id", "№", ids)
         self._fit_column(self.tree_emp, "tab", "Таб. №", tabs)
 
@@ -662,6 +720,7 @@ class App(tk.Tk):
         tabn = self.emp_tab.get().strip()
         pos = self.emp_pos.get().strip()
         dep = self.emp_dep.get().strip()
+        card = self.emp_card.get().strip()
         if not fio:
             messagebox.showwarning("Учёт СИЗ", "Введите ФИО.")
             return
@@ -674,7 +733,20 @@ class App(tk.Tk):
         if not dep:
             messagebox.showwarning("Учёт СИЗ", "Укажите подразделение.")
             return
-        fields = {"fio": fio, "tab": tabn, "position": pos, "dep": dep}
+        if card:
+            me = self.editing_emp_id if self.editing_emp_id is not None else -1
+            dup = next((e for e in self.data["employees"]
+                        if (e.get("card") or "").strip() == card
+                        and e.get("id") != me), None)
+            if dup is not None:
+                messagebox.showwarning(
+                    "Учёт СИЗ",
+                    f"Пропуск №{card} уже привязан к сотруднику "
+                    f"«{dup['fio']}». У одного пропуска может быть только "
+                    f"один владелец.")
+                return
+        fields = {"fio": fio, "tab": tabn, "position": pos, "dep": dep,
+                  "card": card}
         if self.editing_emp_id is not None:
             emp = next((x for x in self.data["employees"]
                         if x["id"] == self.editing_emp_id), None)
@@ -693,6 +765,7 @@ class App(tk.Tk):
         self.emp_tab.set("")
         self.emp_pos.set("")
         self.emp_dep.set("")
+        self.emp_card.set("")
         self.refresh_all()
 
     def start_edit_employee(self):
@@ -709,6 +782,7 @@ class App(tk.Tk):
         self.emp_tab.set(emp.get("tab", ""))
         self.emp_pos.set(emp.get("position", ""))
         self.emp_dep.set(emp.get("dep", ""))
+        self.emp_card.set(emp.get("card", ""))
         self.emp_form.config(text=f" Редактирование: {emp['fio']} ")
         self.emp_save_btn.config(text="Сохранить изменения")
 
@@ -718,6 +792,7 @@ class App(tk.Tk):
         self.emp_tab.set("")
         self.emp_pos.set("")
         self.emp_dep.set("")
+        self.emp_card.set("")
         self.emp_form.config(text=" Новый сотрудник ")
         self.emp_save_btn.config(text="Добавить сотрудника")
 
@@ -1476,6 +1551,7 @@ class App(tk.Tk):
         self.stm_rows = []
         self.stm_lbs = {}
         self.stm_lb_owner = {}
+        self.stm_signed = {}
         self.stm_emp_all = [e["fio"] for e in self.sorted_employees()]
         self.stm_item_all = [i["name"] for i in self.data["items"]]
         self.stm_saved = list(reversed(self.data.get("statements", [])))
@@ -1586,10 +1662,29 @@ class App(tk.Tk):
         ttk.Button(mid, text="Добавить в ведомость", style="Accent.TButton",
                    command=self.stm_add_row).pack(side="left", padx=(0, 10))
         frame, self.stm_tree = self._tree(
-            win, [("emp", "Ф И О"), ("item", "СИЗ"), ("qty", "Кол-во")],
-            widths=[280, 360, 80])
+            win, [("emp", "Ф И О"), ("item", "СИЗ"), ("qty", "Кол-во"),
+                  ("sign", "Подписано")],
+            widths=[270, 340, 70, 160])
         btns = ttk.Frame(win)
         btns.pack(side="bottom", fill="x", padx=12, pady=(0, 12))
+        sign_frm = ttk.LabelFrame(
+            win, text=" 4. Подписание пропуском: приложите пропуск к "
+                      "считывателю — его номер появится в поле сам ")
+        sign_frm.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
+        row_s = ttk.Frame(sign_frm)
+        row_s.pack(fill="x", padx=10, pady=8)
+        ttk.Label(row_s, text="№ пропуска:").pack(side="left", padx=(0, 4))
+        self.stm_card_var = tk.StringVar()
+        self.stm_card_entry = ttk.Entry(row_s, textvariable=self.stm_card_var,
+                                        width=20)
+        self.stm_card_entry.pack(side="left", padx=(0, 8))
+        self.stm_card_entry.bind("<Return>", lambda e: self.stm_sign_card())
+        ttk.Button(row_s, text="Подписать", style="Accent.TButton",
+                   command=self.stm_sign_card).pack(side="left", padx=(0, 12))
+        self.stm_sign_progress = tk.Label(
+            row_s, text="Подписали: 0 из 0", bg=BG, fg=HEADER_BG,
+            font=("Segoe UI", 10, "bold"))
+        self.stm_sign_progress.pack(side="left")
         copy_frm = ttk.LabelFrame(
             win, text=" 3. Копировать выдачу: выделите строку сотрудника-образца, "
                       "выберите ФИО и нажмите «Скопировать» ")
@@ -1608,6 +1703,8 @@ class App(tk.Tk):
             btns, text="Списать со склада по ведомости",
             style="Accent.TButton", command=self.stm_write_off)
         self.stm_wo_btn.pack(side="left", padx=(8, 0))
+        ttk.Button(btns, text="Реестр подписаний (Word)",
+                   command=self.stm_registry).pack(side="right", padx=(0, 8))
         ttk.Button(btns, text="Сформировать и открыть для печати",
                    style="Accent.TButton",
                    command=self.generate_statement).pack(side="right")
@@ -1741,9 +1838,7 @@ class App(tk.Tk):
                 "Количество — число больше нуля (можно дробное, до 2 знаков).")
             return
         self.stm_rows.append((emp["id"], item["id"], qty))
-        self.stm_tree.insert("", "end",
-                             values=(emp["fio"], item["name"],
-                                     _qty_short(qty)))
+        self._stm_redraw()
         self.stm_item_var.set("")
         self.stm_qty.delete(0, "end")
         self.stm_qty.insert(0, "1")
@@ -1790,11 +1885,8 @@ class App(tk.Tk):
             if emp_id not in emp_ids or item_id not in item_ids:
                 continue
             self.stm_rows.append((emp_id, item_id, qty))
-            self.stm_tree.insert("", "end",
-                                 values=(self.employee_name(emp_id),
-                                         self.item_name(item_id),
-                                         _qty_short(qty)))
             added += 1
+        self._stm_redraw()
         if "title" in saved:
             self.stm_title_var.set(saved["title"] or "Ведомость на выдачу перчаток")
         if saved.get("month"):
@@ -1817,8 +1909,8 @@ class App(tk.Tk):
             messagebox.showwarning("Учёт СИЗ", "Выберите строку ведомости.")
             return
         idx = self.stm_tree.index(sel[0])
-        self.stm_tree.delete(sel[0])
         del self.stm_rows[idx]
+        self._stm_redraw()
 
     def stm_copy_rows(self):
         sel = self.stm_tree.selection()
@@ -1845,12 +1937,9 @@ class App(tk.Tk):
             if emp_id != src_id:
                 continue
             self.stm_rows.append((target["id"], item_id, qty))
-            self.stm_tree.insert("", "end",
-                                 values=(target["fio"],
-                                         self.item_name(item_id),
-                                         _qty_short(qty)))
             added += 1
         if added:
+            self._stm_redraw()
             messagebox.showinfo("Учёт СИЗ",
                                 f"Скопировано {added} поз. с {src_fio} "
                                 f"на {target['fio']}.")
@@ -1915,6 +2004,104 @@ class App(tk.Tk):
             + "\n\nЗаписи выдач созданы (вкладка «Выдача и возврат»), "
             "сроки замены проставлены. Повторное списание по этой "
             "ведомости заблокировано.")
+
+    def _stm_redraw(self):
+        """Перерисовывает строки ведомости с отметками подписания."""
+        self.stm_tree.delete(*self.stm_tree.get_children())
+        for emp_id, item_id, qty in self.stm_rows:
+            self.stm_tree.insert("", "end",
+                                 values=(self.employee_name(emp_id),
+                                         self.item_name(item_id),
+                                         _qty_short(qty),
+                                         self.stm_signed.get(emp_id, "")))
+        total = len({r[0] for r in self.stm_rows})
+        done = len(self.stm_signed)
+        self.stm_sign_progress.config(text=f"Подписали: {done} из {total}")
+
+    def _stm_find_by_card(self, card):
+        """Сотрудник по номеру пропуска или None."""
+        c = (card or "").strip()
+        if not c:
+            return None
+        return next((e for e in self.data["employees"]
+                     if (e.get("card") or "").strip() == c), None)
+
+    def stm_sign_card(self):
+        """Сотрудник приложил пропуск: помечаем его строки подписанными."""
+        card = self.stm_card_var.get().strip()
+        self.stm_card_var.set("")
+        if not card:
+            return
+        emp = self._stm_find_by_card(card)
+        if emp is None:
+            messagebox.showwarning(
+                "Учёт СИЗ",
+                f"Пропуск №{card} не привязан ни к одному сотруднику.\n"
+                f"Привяжите его на вкладке «Сотрудники» — поле "
+                f"«№ пропуска (карта СКУД)».")
+            return
+        if emp["id"] in self.stm_signed:
+            messagebox.showinfo(
+                "Учёт СИЗ",
+                f"{emp['fio']} уже подписал(а) — "
+                f"{self.stm_signed[emp['id']]}.")
+            return
+        rows = [r for r in self.stm_rows if r[0] == emp["id"]]
+        if not rows:
+            messagebox.showwarning(
+                "Учёт СИЗ",
+                f"{emp['fio']} нет в этой ведомости — подписывать нечего.")
+            return
+        self.stm_signed[emp["id"]] = datetime.now().strftime("%d.%m.%Y %H:%M")
+        self._stm_redraw()
+        total = len({r[0] for r in self.stm_rows})
+        done = len(self.stm_signed)
+        if done >= total:
+            messagebox.showinfo(
+                "Учёт СИЗ",
+                f"{emp['fio']} — подписано (строк: {len(rows)}).\n"
+                f"Все подписали: {done} из {total}. Можно формировать "
+                f"реестр подписаний.")
+        else:
+            messagebox.showinfo(
+                "Учёт СИЗ",
+                f"{emp['fio']} — подписано (строк: {len(rows)}).\n"
+                f"Подписали: {done} из {total} — передайте считыватель "
+                f"следующему.")
+
+    def stm_registry(self):
+        """Реестр подписания ведомости — отдельный документ Word."""
+        if not self.stm_rows:
+            messagebox.showwarning(
+                "Учёт СИЗ",
+                "Ведомость пуста — подписывать нечего.")
+            return
+        title = self.stm_title_var.get().strip() or "Ведомость на выдачу СИЗ"
+        month = self.stm_month.get().strip()
+        year = self.stm_year.get().strip()
+        period = (f"за {month.lower()} {year} г."
+                  if month or year else "")
+        deps = "; ".join(self.stm_deps)
+        emps = {e["id"]: e for e in self.data["employees"]}
+        entries = []
+        for eid in sorted({r[0] for r in self.stm_rows if r[0] in emps},
+                          key=lambda x: emps[x]["fio"].lower()):
+            e = emps[eid]
+            entries.append((short_fio(e["fio"]), e.get("tab", ""),
+                            e.get("dep", ""),
+                            self.stm_signed.get(eid, "не подписан")))
+        path = os.path.join(os.path.dirname(DATA_FILE), "reestr_podpisej.docx")
+        _write_sign_registry(path, title, period, deps, entries)
+        _open_statement_file(path)
+        signed = len(self.stm_signed)
+        total = len(entries)
+        messagebox.showinfo(
+            "Учёт СИЗ",
+            f"Реестр подписаний готов: подписали {signed} из {total}.\n"
+            f"Неподписанные в реестре помечены «не подписан» — распечатайте "
+            f"его заново, когда все приложат пропуска.\n"
+            f"Если Word не открылся, файл лежит рядом с программой:\n"
+            f"{path}")
 
     def generate_statement(self):
         if not self.stm_rows:
@@ -2013,6 +2200,7 @@ class App(tk.Tk):
         tab_i = _col(headers, "таб")
         pos_i = _col(headers, "должност")
         dep_i = _col(headers, "подраздел", "отдел", "цех", "служб")
+        card_i = _col(headers, "пропуск", "карт", "карта")
         by_fio = {e["fio"].strip().lower(): e for e in self.data["employees"]}
         seen = set()
         for row in rows[1:]:
@@ -2022,6 +2210,7 @@ class App(tk.Tk):
             tabn = _cell(row, tab_i)
             pos = _cell(row, pos_i)
             dep = _cell(row, dep_i)
+            card = _cell(row, card_i)
             key = fio.strip().lower()
             if key in seen:
                 stats["skipped"] += 1
@@ -2030,7 +2219,8 @@ class App(tk.Tk):
             emp = by_fio.get(key)
             if emp is not None:
                 changed = False
-                for field, value in (("tab", tabn), ("position", pos), ("dep", dep)):
+                for field, value in (("tab", tabn), ("position", pos),
+                                     ("dep", dep), ("card", card)):
                     if value and value != (emp.get(field) or ""):
                         emp[field] = value
                         changed = True
@@ -2040,7 +2230,7 @@ class App(tk.Tk):
                     stats["skipped"] += 1
                 continue
             emp = {"id": next_id(self.data), "fio": fio, "tab": tabn,
-                   "position": pos, "dep": dep}
+                   "position": pos, "dep": dep, "card": card}
             self.data["employees"].append(emp)
             by_fio[key] = emp
             stats["employees"] += 1
