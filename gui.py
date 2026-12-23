@@ -1285,6 +1285,8 @@ class App(tk.Tk):
         self.stm_emp_var.trace_add(
             "write", lambda *a: self._stm_filter(
                 self.stm_emp_var, self.stm_emp, self.stm_emp_all))
+        self.stm_emp.bind("<KeyRelease>",
+                          lambda e: self._stm_autocomplete(e, self.stm_emp))
         mid = ttk.LabelFrame(
             win, text=" 2. СИЗ к выдаче — начните вводить название, количество ")
         mid.pack(fill="x", padx=12, pady=6)
@@ -1297,6 +1299,8 @@ class App(tk.Tk):
         self.stm_item_var.trace_add(
             "write", lambda *a: self._stm_filter(
                 self.stm_item_var, self.stm_item, self.stm_item_all))
+        self.stm_item.bind("<KeyRelease>",
+                           lambda e: self._stm_autocomplete(e, self.stm_item))
         ttk.Label(mid, text="Кол-во:").pack(side="left", padx=(0, 4))
         self.stm_qty = ttk.Entry(mid, width=8)
         self.stm_qty.insert(0, "1")
@@ -1314,6 +1318,20 @@ class App(tk.Tk):
         ttk.Button(btns, text="Сформировать и открыть для печати",
                    style="Accent.TButton",
                    command=self.generate_statement).pack(side="right")
+
+    def _stm_autocomplete(self, event, combo):
+        """Автопоказ списка подсказок при наборе — без нажатия на стрелочку."""
+        if event.keysym in ("Return", "Escape", "Tab", "Up", "Down",
+                            "Left", "Right", "Home", "End", "Delete",
+                            "BackSpace") \
+                or event.keysym.startswith(("Shift", "Control", "Alt")):
+            return
+        try:
+            values = combo["values"]
+        except tk.TclError:
+            return
+        if values:
+            combo.event_generate("<Down>")
 
     @staticmethod
     def _stm_filter(var, combo, all_values):
