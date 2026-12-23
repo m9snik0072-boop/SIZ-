@@ -1271,10 +1271,9 @@ class App(tk.Tk):
         win.configure(bg=BG)
         win.transient(self)
         win.grab_set()
-        self.stm_win = win
-        self.stm_pop = None
-        self.stm_active_var = None
         self.stm_rows = []
+        self.stm_lbs = {}
+        self.stm_lb_owner = {}
         self.stm_emp_all = [e["fio"] for e in self.sorted_employees()]
         self.stm_item_all = [i["name"] for i in self.data["items"]]
         top = ttk.LabelFrame(
@@ -1284,10 +1283,7 @@ class App(tk.Tk):
         self.stm_emp.pack(side="left", fill="x", expand=True, padx=10, pady=8)
         self.stm_emp_var = tk.StringVar()
         self.stm_emp.configure(textvariable=self.stm_emp_var)
-        self.stm_emp_var.trace_add(
-            "write", lambda *a: self._stm_update_popup(
-                self.stm_emp_var, self.stm_emp, self.stm_emp_all))
-        self.stm_emp.bind("<Escape>", lambda e: self._stm_hide_popup())
+        self._stm_attach(self.stm_emp, self.stm_emp_var, self.stm_emp_all)
         mid = ttk.LabelFrame(
             win, text=" 2. СИЗ к выдаче — начните вводить название, количество ")
         mid.pack(fill="x", padx=12, pady=6)
@@ -1296,10 +1292,7 @@ class App(tk.Tk):
         self.stm_item.pack(side="left", fill="x", expand=True, padx=(0, 8))
         self.stm_item_var = tk.StringVar()
         self.stm_item.configure(textvariable=self.stm_item_var)
-        self.stm_item_var.trace_add(
-            "write", lambda *a: self._stm_update_popup(
-                self.stm_item_var, self.stm_item, self.stm_item_all))
-        self.stm_item.bind("<Escape>", lambda e: self._stm_hide_popup())
+        self._stm_attach(self.stm_item, self.stm_item_var, self.stm_item_all)
         ttk.Label(mid, text="Кол-во:").pack(side="left", padx=(0, 4))
         self.stm_qty = ttk.Entry(mid, width=8)
         self.stm_qty.insert(0, "1")
@@ -1319,8 +1312,22 @@ class App(tk.Tk):
                    command=self.generate_statement).pack(side="right")
         win.bind("<Button-1>", lambda e: self._stm_hide_popup())
 
+    def _stm_attach(self, combo, var, all_values):
+        """Список-подсказка внутри того же окна: новое окно не создаётся,
+        фокус остаётся в поле ввода — клавиатура не перехватывается."""
+        lb = tk.Listbox(combo, exportselection=False, activestyle="none",
+                        highlightthickness=1, borderwidth=1, relief="solid",
+                        font=("Segoe UI", 10))
+        lb.bind("<Button-1>", lambda e: "break")
+        lb.bind("<ButtonRelease-1>", self._stm_pick)
+        self.stm_lbs[str(combo)] = lb
+        self.stm_lb_owner[str(lb)] = (var, combo)
+        var.trace_add(
+            "write", lambda *a: self._stm_update_popup(var, combo, all_values))
+        combo.bind("<Escape>", lambda e: self._stm_hide_popup())
+
     def _stm_update_popup(self, var, combo, all_values):
-        """Живой поиск: список-подсказка под полем при вводе, без стрелочки."""
+        """Живой поиск: подсказка появляется при вводе, без стрелочки."""
         query = var.get().strip().lower()
         if not query:
             combo["values"] = all_values
@@ -1334,43 +1341,32 @@ class App(tk.Tk):
         self._stm_show_popup(combo, var, filtered)
 
     def _stm_show_popup(self, combo, var, values):
+        lb = self.stm_lbs[str(combo)]
         if not values:
             self._stm_hide_popup()
             return
-        if self.stm_pop is None or not self.stm_pop.winfo_exists():
-            pop = tk.Toplevel(self.stm_win)
-            pop.wm_overrideredirect(True)
-            lb = tk.Listbox(pop, activestyle="none", highlightthickness=0,
-                            borderwidth=1, relief="solid",
-                            font=("Segoe UI", 10))
-            lb.pack(fill="both", expand=True)
-            lb.bind("<ButtonRelease-1>", self._stm_pick)
-            self.stm_pop = pop
-            self.stm_list = lb
-        lb = self.stm_list
         lb.delete(0, "end")
         for v in values:
             lb.insert("end", v)
-        lb.configure(height=min(len(values), 8),
-                     width=min(max(max(len(v) for v in values) + 4, 25), 60))
-        x = combo.winfo_rootx()
-        y = combo.winfo_rooty() + combo.winfo_height()
-        self.stm_pop.wm_geometry(f"+{x}+{y}")
+        lb.configure(height=min(len(values), 6))
+        lb.place(x=0, rely=1.0, y=2, relwidth=1.0)
+        lb.lift()
         self.stm_active_var = var
-        self.stm_pop.deiconify()
-        self.stm_pop.lift()
 
     def _stm_hide_popup(self, event=None):
-        if self.stm_pop is not None and self.stm_pop.winfo_exists():
-            self.stm_pop.withdraw()
+        for lb in self.stm_lbs.values():
+            lb.place_forget()
 
-    def _stm_pick(self, event=None):
-        sel = self.stm_list.curselection()
-        if not sel:
+    def _stm_pick(self, event):
+        lb = event.widget
+        idx = lb.nearest(event.y)
+        if idx < 0:
             return
-        value = self.stm_list.get(sel[0])
+        value = lb.get(idx)
+        var, combo = self.stm_lb_owner[str(lb)]
         self._stm_hide_popup()
-        self.stm_active_var.set(value)
+        var.set(value)
+        combo.focus_set()
 
     def _stm_match(self, text, objects, name_field):
         """Точное совпадение или единственное частичное — иначе None."""
