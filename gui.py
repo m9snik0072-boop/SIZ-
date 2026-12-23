@@ -120,39 +120,31 @@ def _qty_short(v):
     return s or "0"
 
 
-def statement_matrix(data, dep, item_ids, d_from, d_to):
-    """Матрица ведомости: строки — сотрудники, столбцы — выбранные СИЗ.
-
-    В ячейку попадает суммарное количество, выданное сотруднику за период.
-    Возвращаются (список СИЗ в порядке номенклатуры, строки-списки).
-    """
-    items = [i for i in data["items"] if i["id"] in item_ids]
+def statement_matrix(data, pairs):
+    """Матрица ведомости из строк (emp_id, item_id, qty): строки — сотрудники
+    (по алфавиту), столбцы — СИЗ в порядке номенклатуры. В ячейке — сумма
+    по всем строкам этой пары. Возвращаются (список СИЗ, строки-списки)."""
+    emps = {e["id"]: e for e in data["employees"]}
+    items_by_id = {i["id"]: i for i in data["items"]}
+    order = {i["id"]: n for n, i in enumerate(data["items"])}
     cells = {}
-    used = set()
-    for rec in data["issues"]:
-        if rec["item_id"] not in item_ids:
+    for emp_id, item_id, qty in pairs:
+        if emp_id not in emps or item_id not in items_by_id:
             continue
-        d = parse_date(rec["date"])
-        if d is None or not (d_from <= d <= d_to):
-            continue
-        emp = next((e for e in data["employees"]
-                    if e["id"] == rec["employee_id"]), None)
-        if emp is None:
-            continue
-        if dep and (emp.get("dep") or "").strip().lower() != dep.lower():
-            continue
-        key = (emp["id"], rec["item_id"])
-        cells[key] = round(cells.get(key, 0) + rec["qty"], 2)
-        used.add(emp["id"])
+        key = (emp_id, item_id)
+        cells[key] = round(cells.get(key, 0) + qty, 2)
+    item_ids = sorted({it for _, it, _ in pairs if it in items_by_id},
+                      key=lambda x: order[x])
+    emp_ids = sorted({e for e, it, _ in pairs
+                      if e in emps and it in items_by_id},
+                     key=lambda x: emps[x]["fio"].lower())
+    items = [items_by_id[x] for x in item_ids]
     rows = []
-    num = 0
-    for e in sorted(data["employees"], key=lambda x: x["fio"].lower()):
-        if e["id"] not in used:
-            continue
-        num += 1
+    for num, eid in enumerate(emp_ids, start=1):
+        e = emps[eid]
         row = [num, e["fio"], e.get("tab", ""), e.get("position", "")]
-        for it in items:
-            row.append(cells.get((e["id"], it["id"])))
+        for it in item_ids:
+            row.append(cells.get((eid, it)))
         rows.append(row)
     return items, rows
 
@@ -1275,84 +1267,112 @@ class App(tk.Tk):
             return
         win = tk.Toplevel(self)
         win.title("Ведомость на подпись")
-        win.geometry("580x620")
+        win.geometry("780x580")
         win.configure(bg=BG)
         win.transient(self)
         win.grab_set()
-        today = date.today()
-        month_start = today.replace(day=1)
-        top = ttk.Frame(win)
-        top.pack(fill="x", padx=12, pady=(12, 4))
-        ttk.Label(top, text="Выдачи с (ГГГГ-ММ-ДД):").pack(side="left")
-        self.stm_from = ttk.Entry(top, width=12)
-        self.stm_from.insert(0, month_start.isoformat())
-        self.stm_from.pack(side="left", padx=(6, 14))
-        ttk.Label(top, text="по:").pack(side="left")
-        self.stm_to = ttk.Entry(top, width=12)
-        self.stm_to.insert(0, today.isoformat())
-        self.stm_to.pack(side="left", padx=6)
-        row = ttk.Frame(win)
-        row.pack(fill="x", padx=12, pady=4)
-        ttk.Label(row, text="Подразделение:").pack(side="left")
-        deps = ["(все подразделения)"] + sorted(
-            {(e.get("dep") or "").strip() for e in self.data["employees"]
-             if (e.get("dep") or "").strip()})
-        self.stm_dep = ttk.Combobox(row, state="readonly", values=deps)
-        self.stm_dep.current(0)
-        self.stm_dep.pack(side="left", fill="x", expand=True, padx=6)
-        mid = ttk.LabelFrame(win,
-                             text=" Столбцы «Наименование»: отметьте СИЗ для ведомости ")
-        mid.pack(fill="both", expand=True, padx=12, pady=8)
-        issued_now = set()
-        for rec in self.data["issues"]:
-            d = parse_date(rec["date"])
-            if d and month_start <= d <= today:
-                issued_now.add(rec["item_id"])
-        self.stm_vars = {}
-        for i in self.data["items"]:
-            var = tk.BooleanVar(value=i["id"] in issued_now)
-            qty = self.data["stock"].get(str(i["id"]), 0)
-            ttk.Checkbutton(
-                mid, text=f"{i['name']} ({i['unit']}, на складе {fmt_qty(qty)})",
-                variable=var).pack(anchor="w", padx=10, pady=1)
-            self.stm_vars[i["id"]] = var
+        self.stm_rows = []
+        top = ttk.LabelFrame(
+            win, text=" 1. Сотрудник — выберите из списка или начните вводить ФИО ")
+        top.pack(fill="x", padx=12, pady=(12, 6))
+        self.stm_emp = ttk.Combobox(
+            top, values=[e["fio"] for e in self.sorted_employees()])
+        self.stm_emp.pack(side="left", fill="x", expand=True, padx=10, pady=8)
+        mid = ttk.LabelFrame(
+            win, text=" 2. СИЗ к выдаче — поиск по названию или список, количество ")
+        mid.pack(fill="x", padx=12, pady=6)
+        ttk.Label(mid, text="СИЗ:").pack(side="left", padx=(10, 4))
+        self.stm_item = ttk.Combobox(
+            mid, values=[f"№{i['id']} {i['name']} ({i['unit']})"
+                         for i in self.data["items"]])
+        self.stm_item.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        ttk.Label(mid, text="Кол-во:").pack(side="left", padx=(0, 4))
+        self.stm_qty = ttk.Entry(mid, width=8)
+        self.stm_qty.insert(0, "1")
+        self.stm_qty.pack(side="left", padx=(0, 8))
+        ttk.Button(mid, text="Добавить в ведомость", style="Accent.TButton",
+                   command=self.stm_add_row).pack(side="left", padx=(0, 10))
+        frame, self.stm_tree = self._tree(
+            win, [("emp", "Ф И О"), ("item", "СИЗ"), ("qty", "Кол-во")],
+            widths=[280, 360, 80])
+        frame.pack(fill="both", expand=True, padx=12, pady=6)
         btns = ttk.Frame(win)
         btns.pack(fill="x", padx=12, pady=(0, 12))
-        ttk.Button(btns, text="Отметить все",
-                   command=lambda: self._stm_check_all(True)).pack(side="left")
-        ttk.Button(btns, text="Снять все",
-                   command=lambda: self._stm_check_all(False)).pack(side="left",
-                                                                    padx=(6, 0))
+        ttk.Button(btns, text="Удалить выбранную строку", style="Danger.TButton",
+                   command=self.stm_del_row).pack(side="left")
         ttk.Button(btns, text="Сформировать и открыть для печати",
                    style="Accent.TButton",
                    command=self.generate_statement).pack(side="right")
 
-    def _stm_check_all(self, value):
-        for var in self.stm_vars.values():
-            var.set(value)
+    def _stm_match_emp(self, text):
+        t = (text or "").strip().lower()
+        return next((e for e in self.data["employees"]
+                     if e["fio"].strip().lower() == t), None)
+
+    def _stm_match_item(self, text):
+        t = (text or "").strip()
+        if t.startswith("№"):
+            tail = t[1:]
+            digits = ""
+            for ch in tail:
+                if ch.isdigit():
+                    digits += ch
+                else:
+                    break
+            if digits and tail[len(digits):].startswith(" "):
+                item = self.item(int(digits))
+                if item:
+                    return item
+        low = t.lower()
+        match = next((i for i in self.data["items"]
+                      if i["name"].strip().lower() == low), None)
+        return match
+
+    def stm_add_row(self):
+        emp = self._stm_match_emp(self.stm_emp.get())
+        if emp is None:
+            messagebox.showwarning(
+                "Учёт СИЗ",
+                "Выберите сотрудника из списка или введите ФИО точно.")
+            return
+        item = self._stm_match_item(self.stm_item.get())
+        if item is None:
+            messagebox.showwarning(
+                "Учёт СИЗ",
+                "Выберите СИЗ из списка или введите наименование точно.")
+            return
+        qty_txt = self.stm_qty.get().strip()
+        qty = parse_qty(qty_txt) if qty_txt else 1.0
+        if qty is None or qty <= 0:
+            messagebox.showwarning(
+                "Учёт СИЗ",
+                "Количество — число больше нуля (можно дробное, до 2 знаков).")
+            return
+        self.stm_rows.append((emp["id"], item["id"], qty))
+        self.stm_tree.insert("", "end",
+                             values=(emp["fio"],
+                                     f"{item['name']} ({item['unit']})",
+                                     _qty_short(qty)))
+        self.stm_item.set("")
+        self.stm_qty.delete(0, "end")
+        self.stm_qty.insert(0, "1")
+
+    def stm_del_row(self):
+        sel = self.stm_tree.selection()
+        if not sel:
+            messagebox.showwarning("Учёт СИЗ", "Выберите строку ведомости.")
+            return
+        idx = self.stm_tree.index(sel[0])
+        self.stm_tree.delete(sel[0])
+        del self.stm_rows[idx]
 
     def generate_statement(self):
-        d_from = parse_date(self.stm_from.get())
-        d_to = parse_date(self.stm_to.get())
-        if d_from is None or d_to is None or d_from > d_to:
+        if not self.stm_rows:
             messagebox.showwarning(
-                "Учёт СИЗ", "Даты в формате ГГГГ-ММ-ДД, «с» не позже «по».")
-            return
-        item_ids = [iid for iid, var in self.stm_vars.items() if var.get()]
-        if not item_ids:
-            messagebox.showwarning("Учёт СИЗ",
-                                   "Отметьте хотя бы одну позицию СИЗ.")
-            return
-        dep = self.stm_dep.get().strip()
-        if dep.startswith("(все"):
-            dep = ""
-        items, rows = statement_matrix(self.data, dep, item_ids, d_from, d_to)
-        if not rows:
-            messagebox.showinfo(
                 "Учёт СИЗ",
-                "За выбранный период по отмеченным СИЗ выдач нет — "
-                "ведомость получится пустой.")
+                "Добавьте хотя бы одну строку: сотрудник + СИЗ.")
             return
+        items, rows = statement_matrix(self.data, self.stm_rows)
         esc = html.escape
         head = ['<th class="num">№ п/п</th>', '<th>Ф И О</th>',
                 '<th>Таб. №</th>', '<th>Должность</th>']
@@ -1371,12 +1391,9 @@ class App(tk.Tk):
                     tds.append(f'<td class="qty">{_qty_short(v) if v else ""}</td>')
             tds.append('<td class="sign"></td>')
             trs.append("<tr>" + "".join(tds) + "</tr>")
-        dep_line = f"Подразделение: {esc(dep)}" if dep else "Все подразделения"
         page = (STATEMENT_HTML
-                .replace("__TITLE__",
-                         f"ВЕДОМОСТЬ ВЫДАЧИ СИЗ за период "
-                         f"с {d_from.isoformat()} по {d_to.isoformat()}")
-                .replace("__DEP__", dep_line)
+                .replace("__TITLE__", "ВЕДОМОСТЬ ВЫДАЧИ СИЗ")
+                .replace("__DEP__", "")
                 .replace("__HEAD__", "".join(head))
                 .replace("__ROWS__", "".join(trs))
                 .replace("__MADE__", date.today().strftime("%d.%m.%Y")))
