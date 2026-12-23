@@ -150,12 +150,18 @@ def statement_matrix(data, pairs):
 
 
 STATEMENT_HTML = """<!DOCTYPE html>
-<html lang="ru">
+<html lang="ru" xmlns:o="urn:schemas-microsoft-com:office:office"
+      xmlns:w="urn:schemas-microsoft-com:office:word">
 <head>
 <meta charset="utf-8">
+<meta name=ProgId content=Word.Document>
+<meta name=Generator content="Microsoft Word">
 <title>__TITLE__</title>
 <style>
 @page { size: A4 landscape; margin: 8mm; }
+@page WordSection1 { size: 842.0pt 595.0pt; margin: 22.7pt;
+                     mso-page-orientation: landscape; }
+div.WordSection1 { page: WordSection1; }
 body { font-family: "Times New Roman", serif; font-size: 11pt; color: #000; }
 h1 { font-size: 13pt; text-align: center; margin: 4pt 0 2pt 0; }
 p.sub { text-align: center; margin: 2pt 0 10pt 0; font-size: 10pt; }
@@ -164,10 +170,10 @@ th, td { border: 1px solid #000; padding: 4px 5px; text-align: left; }
 th { background: #eee; text-align: center; }
 th.num, td.num { width: 30px; text-align: center; }
 th.rot { height: 160px; padding: 4px 2px; vertical-align: bottom; }
-th.rot .name { writing-mode: vertical-rl; transform: rotate(180deg);
+th.rot .name { writing-mode: tb-rl; transform: rotate(180deg);
                display: inline-block; white-space: nowrap;
                font-weight: normal; font-size: 9pt; }
-th.rot .unit { writing-mode: vertical-rl; transform: rotate(180deg);
+th.rot .unit { writing-mode: tb-rl; transform: rotate(180deg);
                display: inline-block; font-size: 8pt; margin-left: 4px; }
 td.qty { text-align: center; }
 th.sign, td.sign { width: 95px; }
@@ -175,6 +181,7 @@ p.foot { font-size: 10pt; margin-top: 12pt; }
 </style>
 </head>
 <body>
+<div class="WordSection1">
 <h1>__TITLE__</h1>
 <p class="sub">__DEP__</p>
 <table>
@@ -183,6 +190,7 @@ p.foot { font-size: 10pt; margin-top: 12pt; }
 </table>
 <p class="foot">Составлена: __MADE__<br>
 СИЗ выдал: ____________________ (должность, Ф И О, подпись)</p>
+</div>
 </body>
 </html>
 """
@@ -1454,15 +1462,19 @@ class App(tk.Tk):
                 .replace("__HEAD__", "".join(head))
                 .replace("__ROWS__", "".join(trs))
                 .replace("__MADE__", date.today().strftime("%d.%m.%Y")))
-        path = os.path.join(os.path.dirname(DATA_FILE), "vedomost.html")
+        path = os.path.join(os.path.dirname(DATA_FILE), "vedomost.doc")
         with open(path, "w", encoding="utf-8") as f:
             f.write(page)
-        webbrowser.open(Path(path).as_uri())
+        try:
+            os.startfile(path)
+        except (AttributeError, OSError):
+            webbrowser.open(Path(path).as_uri())
         messagebox.showinfo(
             "Учёт СИЗ",
             f"Ведомость готова: сотрудников {len(rows)}, позиций {len(items)}.\n"
-            f"Она открылась в браузере — нажмите Ctrl+P для печати.\n"
-            f"Файл сохранён: {path}")
+            f"Она открылась в Word — проверьте и распечатайте (Ctrl+P).\n"
+            f"Если Word не открылся, файл лежит рядом с программой:\n"
+            f"{path}\n(открывается также в LibreOffice/WordPad)")
 
     # ---------- импорт из Excel/CSV ----------
 
