@@ -11,11 +11,12 @@
 """
 
 import csv
-import html
 import json
 import os
+import subprocess
 import sys
 import webbrowser
+import zipfile
 import tkinter as tk
 import tkinter.font as tkfont
 from datetime import date, timedelta
@@ -149,51 +150,158 @@ def statement_matrix(data, pairs):
     return items, rows
 
 
-STATEMENT_HTML = """<!DOCTYPE html>
-<html lang="ru" xmlns:o="urn:schemas-microsoft-com:office:office"
-      xmlns:w="urn:schemas-microsoft-com:office:word">
-<head>
-<meta charset="utf-8">
-<meta name=ProgId content=Word.Document>
-<meta name=Generator content="Microsoft Word">
-<title>__TITLE__</title>
-<style>
-@page { size: A4 landscape; margin: 8mm; }
-@page WordSection1 { size: 842.0pt 595.0pt; margin: 22.7pt;
-                     mso-page-orientation: landscape; }
-div.WordSection1 { page: WordSection1; }
-body { font-family: "Times New Roman", serif; font-size: 11pt; color: #000; }
-h1 { font-size: 13pt; text-align: center; margin: 4pt 0 2pt 0; }
-p.sub { text-align: center; margin: 2pt 0 10pt 0; font-size: 10pt; }
-table { border-collapse: collapse; width: 100%; }
-th, td { border: 1px solid #000; padding: 4px 5px; text-align: left; }
-th { background: #eee; text-align: center; }
-th.num, td.num { width: 30px; text-align: center; }
-th.rot { height: 160px; padding: 4px 2px; vertical-align: bottom; }
-th.rot .name { writing-mode: tb-rl; transform: rotate(180deg);
-               display: inline-block; white-space: nowrap;
-               font-weight: normal; font-size: 9pt; }
-th.rot .unit { writing-mode: tb-rl; transform: rotate(180deg);
-               display: inline-block; font-size: 8pt; margin-left: 4px; }
-td.qty { text-align: center; }
-th.sign, td.sign { width: 95px; }
-p.foot { font-size: 10pt; margin-top: 12pt; }
-</style>
-</head>
-<body>
-<div class="WordSection1">
-<h1>__TITLE__</h1>
-<p class="sub">__DEP__</p>
-<table>
-<thead><tr>__HEAD__</tr></thead>
-<tbody>__ROWS__</tbody>
-</table>
-<p class="foot">Составлена: __MADE__<br>
-СИЗ выдал: ____________________ (должность, Ф И О, подпись)</p>
-</div>
-</body>
-</html>
-"""
+DOCX_XMLHDR = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+
+DOCX_CONTENT_TYPES = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+    '<Default Extension="rels" ContentType="application/vnd.openxmlformats-'
+    'package.relationships+xml"/>'
+    '<Default Extension="xml" ContentType="application/xml"/>'
+    '<Override PartName="/word/document.xml" ContentType="application/vnd.'
+    'openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+    '</Types>')
+
+DOCX_RELS = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/'
+    'relationships"><Relationship Id="rId1" Type="http://schemas.'
+    'openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+    'Target="word/document.xml"/></Relationships>')
+
+DOCX_EMPTY_RELS = (
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+    '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/'
+    'relationships"/>')
+
+
+def _x(s):
+    """Экранирование текста для XML."""
+    return (str(s).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def _docx_run(text, size=22, bold=False):
+    rpr = '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/>'
+    if bold:
+        rpr += "<w:b/>"
+    rpr += f'<w:sz w:val="{size}"/>'
+    return f'<w:r><w:rPr>{rpr}</w:rPr><w:t xml:space="preserve">{_x(text)}</w:t></w:r>'
+
+
+def _docx_p(text="", size=22, bold=False, center=False, after=0):
+    jc = '<w:jc w:val="center"/>' if center else ""
+    sp = f'<w:spacing w:after="{after}"/>' if after else ""
+    ppr = f"<w:pPr>{sp}{jc}</w:pPr>" if (sp or jc) else ""
+    run = _docx_run(text, size=size, bold=bold) if text else ""
+    return f"<w:p>{ppr}{run}</w:p>"
+
+
+def _docx_cell(paras, width, shade="", valign="center", direction=""):
+    shd = (f'<w:shd w:val="clear" w:color="auto" w:fill="{shade}"/>'
+           if shade else "")
+    dir_xml = f'<w:textDirection w:val="{direction}"/>' if direction else ""
+    return (f'<w:tc><w:tcPr><w:tcW w:w="{width}" w:type="dxa"/>{shd}'
+            f'{dir_xml}<w:vAlign w:val="{valign}"/></w:tcPr>{paras}</w:tc>')
+
+
+def _write_statement_docx(path, items, rows, made):
+    """Собирает vedomost.docx (родной формат Word) без внешних модулей."""
+    num_w, fio_w, tab_w, pos_w, sign_w = 620, 2600, 900, 2500, 1500
+    item_w = max(700, (15138 - num_w - fio_w - tab_w - pos_w - sign_w)
+                 // max(len(items), 1))
+    borders = ('<w:tblBorders>' + "".join(
+        f'<w:{s} w:val="single" w:sz="4" w:color="000000"/>'
+        for s in ("top", "left", "bottom", "right", "insideH", "insideV"))
+        + '</w:tblBorders>')
+    tblpr = f'<w:tblPr><w:tblW w:w="0" w:type="auto"/>{borders}</w:tblPr>'
+    widths = [num_w, fio_w, tab_w, pos_w] + [item_w] * len(items) + [sign_w]
+    grid = "".join(f'<w:gridCol w:w="{w}"/>' for w in widths)
+    hdr = (_docx_cell(_docx_p("№ п/п", center=True), num_w, shade="EEEEEE")
+           + _docx_cell(_docx_p("Ф И О", center=True), fio_w, shade="EEEEEE")
+           + _docx_cell(_docx_p("Таб. №", center=True), tab_w, shade="EEEEEE")
+           + _docx_cell(_docx_p("Должность", center=True), pos_w, shade="EEEEEE"))
+    for it in items:
+        paras = (_docx_p(it["name"], size=18)
+                 + _docx_p(f'({it["unit"]})', size=14))
+        hdr += _docx_cell(paras, item_w, shade="EEEEEE", direction="btLr")
+    hdr += _docx_cell(_docx_p("Подпись в получении", center=True, size=18),
+                      sign_w, shade="EEEEEE")
+    trs = [f"<w:tr><w:trPr><w:tblHeader/></w:trPr>{hdr}</w:tr>"]
+    for row in rows:
+        cells = (_docx_cell(_docx_p(str(row[0]), center=True), num_w)
+                 + _docx_cell(_docx_p(row[1]), fio_w)
+                 + _docx_cell(_docx_p(str(row[2])), tab_w)
+                 + _docx_cell(_docx_p(str(row[3])), pos_w))
+        for v in row[4:]:
+            cells += _docx_cell(_docx_p(_qty_short(v) if v else "", center=True),
+                                item_w)
+        cells += _docx_cell(_docx_p(""), sign_w)
+        trs.append(f"<w:tr>{cells}</w:tr>")
+    body = (_docx_p("ВЕДОМОСТЬ ВЫДАЧИ СИЗ", size=26, bold=True, center=True,
+                    after=120)
+            + f'<w:tbl>{tblpr}<w:tblGrid>{grid}</w:tblGrid>{"".join(trs)}</w:tbl>'
+            + _docx_p("", after=120)
+            + _docx_p(f"Составлена: {made}")
+            + _docx_p("СИЗ выдал: ____________________ "
+                      "(должность, Ф И О, подпись)"))
+    sect = ('<w:sectPr><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/>'
+            '<w:pgMar w:top="850" w:right="850" w:bottom="850" w:left="850" '
+            'w:header="567" w:footer="567" w:gutter="0"/></w:sectPr>')
+    document = (DOCX_XMLHDR
+                + '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+                'wordprocessingml/2006/main">'
+                + f"<w:body>{body}{sect}</w:body></w:document>")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", DOCX_CONTENT_TYPES)
+        z.writestr("_rels/.rels", DOCX_RELS)
+        z.writestr("word/_rels/document.xml.rels", DOCX_EMPTY_RELS)
+        z.writestr("word/document.xml", document)
+
+
+def _open_statement_file(path):
+    """Открывает файл в Word (напрямую, минуя ассоциации); иначе —
+    системной программой по умолчанию; в крайнем случае — в браузере."""
+    if sys.platform == "win32":
+        word = None
+        try:
+            import winreg
+            with winreg.OpenKey(
+                    winreg.HKEY_LOCAL_MACHINE,
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion"
+                    r"\App Paths\Winword.exe") as k:
+                word = winreg.QueryValue(k, None)
+        except (ImportError, OSError):
+            word = None
+        if not word or not os.path.exists(word):
+            word = None
+            pf = os.environ.get("ProgramW6432") or os.environ.get(
+                "ProgramFiles", r"C:\Program Files")
+            pf86 = os.environ.get("ProgramFiles(x86)", pf)
+            for base in (pf, pf86):
+                for sub in (("Microsoft Office", "root", "Office16"),
+                            ("Microsoft Office", "Office16"),
+                            ("Microsoft Office", "root", "Office15"),
+                            ("Microsoft Office", "Office15"),
+                            ("Microsoft Office", "Office14")):
+                    cand = os.path.join(base, *sub, "WINWORD.EXE")
+                    if os.path.exists(cand):
+                        word = cand
+                        break
+                if word:
+                    break
+        if word:
+            try:
+                subprocess.Popen([word, path])
+                return
+            except OSError:
+                pass
+        try:
+            os.startfile(path)
+            return
+        except OSError:
+            pass
+    webbrowser.open(Path(path).as_uri())
 
 
 # ------------------------------ импорт таблиц ------------------------------
@@ -1438,37 +1546,10 @@ class App(tk.Tk):
                 "Добавьте хотя бы одну строку: сотрудник + СИЗ.")
             return
         items, rows = statement_matrix(self.data, self.stm_rows)
-        esc = html.escape
-        head = ['<th class="num">№ п/п</th>', '<th>Ф И О</th>',
-                '<th>Таб. №</th>', '<th>Должность</th>']
-        for it in items:
-            head.append(f'<th class="rot"><span class="name">'
-                        f'{esc(it["name"])}</span>'
-                        f'<span class="unit">{esc(it["unit"])}</span></th>')
-        head.append('<th class="sign">Подпись в получении</th>')
-        trs = []
-        for row in rows:
-            tds = [f'<td class="num">{row[0]}</td>']
-            for j, v in enumerate(row[1:], start=1):
-                if j < 4:
-                    tds.append(f'<td>{esc(str(v))}</td>')
-                else:
-                    tds.append(f'<td class="qty">{_qty_short(v) if v else ""}</td>')
-            tds.append('<td class="sign"></td>')
-            trs.append("<tr>" + "".join(tds) + "</tr>")
-        page = (STATEMENT_HTML
-                .replace("__TITLE__", "ВЕДОМОСТЬ ВЫДАЧИ СИЗ")
-                .replace("__DEP__", "")
-                .replace("__HEAD__", "".join(head))
-                .replace("__ROWS__", "".join(trs))
-                .replace("__MADE__", date.today().strftime("%d.%m.%Y")))
-        path = os.path.join(os.path.dirname(DATA_FILE), "vedomost.doc")
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(page)
-        try:
-            os.startfile(path)
-        except (AttributeError, OSError):
-            webbrowser.open(Path(path).as_uri())
+        path = os.path.join(os.path.dirname(DATA_FILE), "vedomost.docx")
+        _write_statement_docx(path, items, rows,
+                              date.today().strftime("%d.%m.%Y"))
+        _open_statement_file(path)
         messagebox.showinfo(
             "Учёт СИЗ",
             f"Ведомость готова: сотрудников {len(rows)}, позиций {len(items)}.\n"
