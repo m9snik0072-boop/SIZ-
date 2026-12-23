@@ -65,6 +65,7 @@ def load_data() -> dict:
     data.setdefault("stock", {})
     data.setdefault("receipts", [])
     data.setdefault("issues", [])
+    data.setdefault("statements", [])
     return data
 
 
@@ -1383,7 +1384,8 @@ class App(tk.Tk):
             return
         win = tk.Toplevel(self)
         win.title("Ведомость на подпись")
-        win.geometry("780x580")
+        win.geometry("780x600")
+        win.minsize(700, 540)
         win.configure(bg=BG)
         win.transient(self)
         win.grab_set()
@@ -1392,9 +1394,21 @@ class App(tk.Tk):
         self.stm_lb_owner = {}
         self.stm_emp_all = [e["fio"] for e in self.sorted_employees()]
         self.stm_item_all = [i["name"] for i in self.data["items"]]
+        self.stm_saved = list(reversed(self.data.get("statements", [])))
+        saved_frm = ttk.LabelFrame(
+            win, text=" Прошлая ведомость — загрузить как образец ")
+        saved_frm.pack(fill="x", padx=12, pady=(12, 6))
+        self.stm_saved_cb = ttk.Combobox(saved_frm, state="readonly")
+        self.stm_saved_cb["values"] = [
+            f"от {s['date']} — сотрудников: "
+            f"{len({r[0] for r in s['rows']})}, строк: {len(s['rows'])}"
+            for s in self.stm_saved]
+        self.stm_saved_cb.pack(side="left", fill="x", expand=True, padx=(10, 8))
+        ttk.Button(saved_frm, text="Загрузить", style="Accent.TButton",
+                   command=self.stm_load_saved).pack(side="left", padx=(0, 10))
         top = ttk.LabelFrame(
             win, text=" 1. Сотрудник — выберите из списка или начните вводить ФИО ")
-        top.pack(fill="x", padx=12, pady=(12, 6))
+        top.pack(fill="x", padx=12, pady=(6, 6))
         emp_wrap = ttk.Frame(top)
         emp_wrap.pack(fill="x", padx=10, pady=8)
         self.stm_emp = ttk.Combobox(emp_wrap)
@@ -1422,11 +1436,12 @@ class App(tk.Tk):
         frame, self.stm_tree = self._tree(
             win, [("emp", "Ф И О"), ("item", "СИЗ"), ("qty", "Кол-во")],
             widths=[280, 360, 80])
-        frame.pack(fill="both", expand=True, padx=12, pady=6)
+        btns = ttk.Frame(win)
+        btns.pack(side="bottom", fill="x", padx=12, pady=(0, 12))
         copy_frm = ttk.LabelFrame(
             win, text=" 3. Копировать выдачу: выделите строку сотрудника-образца, "
                       "выберите ФИО и нажмите «Скопировать» ")
-        copy_frm.pack(fill="x", padx=12, pady=(0, 6))
+        copy_frm.pack(side="bottom", fill="x", padx=12, pady=(0, 6))
         ttk.Label(copy_frm, text="Кому (ФИО):").pack(side="left", padx=(10, 4))
         self.stm_copy_to = ttk.Combobox(copy_frm, state="readonly")
         self.stm_copy_to["values"] = self.stm_emp_all
@@ -1434,8 +1449,7 @@ class App(tk.Tk):
         ttk.Button(copy_frm, text="Скопировать все его СИЗ",
                    style="Accent.TButton",
                    command=self.stm_copy_rows).pack(side="left", padx=(0, 10))
-        btns = ttk.Frame(win)
-        btns.pack(fill="x", padx=12, pady=(0, 12))
+        frame.pack(fill="both", expand=True, padx=12, pady=6)
         ttk.Button(btns, text="Удалить выбранную строку", style="Danger.TButton",
                    command=self.stm_del_row).pack(side="left")
         ttk.Button(btns, text="Сформировать и открыть для печати",
@@ -1541,6 +1555,33 @@ class App(tk.Tk):
         self.stm_qty.delete(0, "end")
         self.stm_qty.insert(0, "1")
 
+    def stm_load_saved(self):
+        sel = self.stm_saved_cb.current()
+        if sel < 0 or sel >= len(self.stm_saved):
+            messagebox.showwarning("Учёт СИЗ",
+                                   "Выберите прошлую ведомость в списке.")
+            return
+        saved = self.stm_saved[sel]
+        emp_ids = {e["id"] for e in self.data["employees"]}
+        item_ids = {i["id"] for i in self.data["items"]}
+        self.stm_rows = []
+        self.stm_tree.delete(*self.stm_tree.get_children())
+        added = 0
+        for emp_id, item_id, qty in saved["rows"]:
+            if emp_id not in emp_ids or item_id not in item_ids:
+                continue
+            self.stm_rows.append((emp_id, item_id, qty))
+            self.stm_tree.insert("", "end",
+                                 values=(self.employee_name(emp_id),
+                                         self.item_name(item_id),
+                                         _qty_short(qty)))
+            added += 1
+        messagebox.showinfo(
+            "Учёт СИЗ",
+            f"Загружена ведомость от {saved['date']}: строк {added}.\n"
+            f"Можно менять (копировать другим сотрудникам, убирать, "
+            f"добавлять) и сформировать заново.")
+
     def stm_del_row(self):
         sel = self.stm_tree.selection()
         if not sel:
@@ -1596,6 +1637,10 @@ class App(tk.Tk):
             return
         items, rows = statement_matrix(self.data, self.stm_rows)
         path = os.path.join(os.path.dirname(DATA_FILE), "vedomost.docx")
+        self.data["statements"].append(
+            {"id": next_id(self.data), "date": date.today().isoformat(),
+             "rows": [[e, i, q] for e, i, q in self.stm_rows]})
+        save_data(self.data)
         _write_statement_docx(path, items, rows,
                               date.today().strftime("%d.%m.%Y"))
         _open_statement_file(path)
@@ -1603,6 +1648,8 @@ class App(tk.Tk):
             "Учёт СИЗ",
             f"Ведомость готова: сотрудников {len(rows)}, позиций {len(items)}.\n"
             f"Она открылась в Word — проверьте и распечатайте (Ctrl+P).\n"
+            f"Ведомость сохранена в программе — её можно загрузить как "
+            f"образец при следующей выдаче.\n"
             f"Если Word не открылся, файл лежит рядом с программой:\n"
             f"{path}\n(открывается также в LibreOffice/WordPad)")
 
