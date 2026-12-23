@@ -1330,8 +1330,12 @@ class App(tk.Tk):
             values = combo["values"]
         except tk.TclError:
             return
-        if values:
-            combo.event_generate("<Down>")
+        if not values:
+            return
+        try:
+            combo.tk.call("ttk::combobox::Post", combo)
+        except tk.TclError:
+            combo.event_generate("<Down>", when="tail")
 
     @staticmethod
     def _stm_filter(var, combo, all_values):
