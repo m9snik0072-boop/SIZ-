@@ -1445,6 +1445,14 @@ class App(tk.Tk):
 
     # ---------- ведомость на подпись ----------
 
+    @staticmethod
+    def _stm_saved_label(s):
+        """Название сохранённой ведомости в списке образцов."""
+        return (f"{s.get('title', 'Ведомость')} — от {fmt_date(s['date'])} — "
+                f"{'; '.join(s.get('deps', [])) or 'без подразделений'} — "
+                f"сотрудников: {len({r[0] for r in s['rows']})}, "
+                f"строк: {len(s['rows'])}")
+
     def open_statement_dialog(self):
         if not self.data["employees"] or not self.data["items"]:
             messagebox.showwarning("Учёт СИЗ",
@@ -1476,15 +1484,13 @@ class App(tk.Tk):
             win, text=" Прошлая ведомость — загрузить как образец ")
         saved_frm.pack(fill="x", padx=12, pady=(12, 6))
         self.stm_saved_cb = ttk.Combobox(saved_frm, state="readonly")
-        self.stm_saved_cb["values"] = [
-            f"{s.get('title', 'Ведомость')} — от {fmt_date(s['date'])} — "
-            f"{'; '.join(s.get('deps', [])) or 'без подразделений'} — "
-            f"сотрудников: {len({r[0] for r in s['rows']})}, "
-            f"строк: {len(s['rows'])}"
-            for s in self.stm_saved]
+        self.stm_saved_cb["values"] = [self._stm_saved_label(s)
+                                       for s in self.stm_saved]
         self.stm_saved_cb.pack(side="left", fill="x", expand=True, padx=(10, 8))
         ttk.Button(saved_frm, text="Загрузить", style="Accent.TButton",
-                   command=self.stm_load_saved).pack(side="left", padx=(0, 10))
+                   command=self.stm_load_saved).pack(side="left", padx=(0, 8))
+        ttk.Button(saved_frm, text="Удалить выбранную", style="Danger.TButton",
+                   command=self.stm_del_saved).pack(side="left", padx=(0, 10))
         head_frm = ttk.LabelFrame(win, text=" Шапка ведомости ")
         head_frm.pack(fill="x", padx=12, pady=(6, 6))
         row_h1 = ttk.Frame(head_frm)
@@ -1738,6 +1744,32 @@ class App(tk.Tk):
         self.stm_item_var.set("")
         self.stm_qty.delete(0, "end")
         self.stm_qty.insert(0, "1")
+
+    def _stm_del_saved_refresh(self):
+        self.stm_saved_cb.set("")
+        self.stm_saved_cb["values"] = [self._stm_saved_label(s)
+                                       for s in self.stm_saved]
+
+    def stm_del_saved(self):
+        sel = self.stm_saved_cb.current()
+        if sel < 0 or sel >= len(self.stm_saved):
+            messagebox.showwarning("Учёт СИЗ",
+                                   "Выберите ведомость в списке.")
+            return
+        saved = self.stm_saved[sel]
+        n_rows = len(saved.get("rows", []))
+        if not messagebox.askyesno(
+                "Учёт СИЗ",
+                f"Удалить ведомость от {fmt_date(saved.get('date', ''))} "
+                f"({n_rows} строк) из программы?\n"
+                f"Восстановить её будет нельзя."):
+            return
+        if saved in self.data.get("statements", []):
+            self.data["statements"].remove(saved)
+        del self.stm_saved[sel]
+        self._stm_del_saved_refresh()
+        save_data(self.data)
+        messagebox.showinfo("Учёт СИЗ", "Ведомость удалена из программы.")
 
     def stm_load_saved(self):
         sel = self.stm_saved_cb.current()
