@@ -1279,20 +1279,24 @@ class App(tk.Tk):
         top = ttk.LabelFrame(
             win, text=" 1. Сотрудник — выберите из списка или начните вводить ФИО ")
         top.pack(fill="x", padx=12, pady=(12, 6))
-        self.stm_emp = ttk.Combobox(top)
-        self.stm_emp.pack(side="left", fill="x", expand=True, padx=10, pady=8)
+        emp_wrap = ttk.Frame(top)
+        emp_wrap.pack(fill="x", padx=10, pady=8)
+        self.stm_emp = ttk.Combobox(emp_wrap)
+        self.stm_emp.pack(fill="x")
         self.stm_emp_var = tk.StringVar()
         self.stm_emp.configure(textvariable=self.stm_emp_var)
-        self._stm_attach(win, self.stm_emp, self.stm_emp_var, self.stm_emp_all)
+        self._stm_attach(emp_wrap, self.stm_emp, self.stm_emp_var, self.stm_emp_all)
         mid = ttk.LabelFrame(
             win, text=" 2. СИЗ к выдаче — начните вводить название, количество ")
         mid.pack(fill="x", padx=12, pady=6)
         ttk.Label(mid, text="СИЗ:").pack(side="left", padx=(10, 4))
-        self.stm_item = ttk.Combobox(mid)
-        self.stm_item.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        item_wrap = ttk.Frame(mid)
+        item_wrap.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.stm_item = ttk.Combobox(item_wrap)
+        self.stm_item.pack(fill="x")
         self.stm_item_var = tk.StringVar()
         self.stm_item.configure(textvariable=self.stm_item_var)
-        self._stm_attach(win, self.stm_item, self.stm_item_var, self.stm_item_all)
+        self._stm_attach(item_wrap, self.stm_item, self.stm_item_var, self.stm_item_all)
         ttk.Label(mid, text="Кол-во:").pack(side="left", padx=(0, 4))
         self.stm_qty = ttk.Entry(mid, width=8)
         self.stm_qty.insert(0, "1")
@@ -1312,11 +1316,10 @@ class App(tk.Tk):
                    command=self.generate_statement).pack(side="right")
         win.bind("<Button-1>", lambda e: self._stm_hide_popup())
 
-    def _stm_attach(self, win, combo, var, all_values):
-        """Список-подсказка в окне диалога (in_= под полем): отдельное окно
-        не создаётся, фокус остаётся в поле — клавиатура не перехватывается,
-        а сам список не обрезается, потому что его родитель — окно."""
-        lb = tk.Listbox(win, exportselection=False, activestyle="none",
+    def _stm_attach(self, parent, combo, var, all_values):
+        """Список-подсказка прямо в форме под полем: отдельное окно не
+        создаётся, фокус остаётся в поле — клавиатура не перехватывается."""
+        lb = tk.Listbox(parent, exportselection=False, activestyle="none",
                         highlightthickness=1, borderwidth=1, relief="solid",
                         font=("Segoe UI", 10))
         lb.bind("<Button-1>", lambda e: "break")
@@ -1350,13 +1353,12 @@ class App(tk.Tk):
         for v in values:
             lb.insert("end", v)
         lb.configure(height=min(len(values), 6))
-        lb.place(in_=combo, x=0, rely=1.0, y=2, relwidth=1.0)
-        lb.lift()
+        lb.pack(fill="x")
         self.stm_active_var = var
 
     def _stm_hide_popup(self, event=None):
         for lb in self.stm_lbs.values():
-            lb.place_forget()
+            lb.pack_forget()
 
     def _stm_pick(self, event):
         lb = event.widget
