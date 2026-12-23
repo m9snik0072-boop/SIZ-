@@ -340,8 +340,7 @@ def _open_statement_file(path):
 
 def _enable_max_box(win):
     """Включает стандартные кнопки заголовка «свернуть/развернуть» у
-    диалогового окна (у Toplevel в Windows они по умолчанию отключены).
-    Крестик «закрыть» есть всегда, он тоже станет активным для разворота."""
+    диалогового окна (у Toplevel в Windows они по умолчанию отключены)."""
     if sys.platform != "win32":
         return
     try:
@@ -1457,11 +1456,16 @@ class App(tk.Tk):
         w, h = int(sw * 0.6), int(sh * 0.6)
         win.geometry(f"{w}x{h}+{(sw - w) // 2}+{max((sh - h) // 4, 0)}")
         win.minsize(700, 620)
+        win.resizable(True, True)
+        win.configure(bg=BG)
+        # transient() не используем: в Windows он убирает кнопки
+        # «свернуть/развернуть» из заголовка диалогового окна.
+        # Модальность (нельзя щёлкать главное окно, пока открыта ведомость)
+        # обеспечивает grab_set.
+        win.grab_set()
+        win.focus_set()
         win.update_idletasks()
         _enable_max_box(win)
-        win.configure(bg=BG)
-        win.transient(self)
-        win.grab_set()
         self.stm_rows = []
         self.stm_lbs = {}
         self.stm_lb_owner = {}
@@ -1551,7 +1555,7 @@ class App(tk.Tk):
                    command=self.stm_clear_deps).pack(side="left", padx=(0, 10))
         top = ttk.LabelFrame(
             win, text=" 1. Сотрудник — выберите из списка или начните вводить ФИО ")
-        top.pack(fill="x", padx=12, pady=(6, 6))
+        top.pack(fill="x", padx=12, pady=(12, 6))
         emp_wrap = ttk.Frame(top)
         emp_wrap.pack(fill="x", padx=10, pady=8)
         self.stm_emp = ttk.Combobox(emp_wrap)
@@ -1599,6 +1603,7 @@ class App(tk.Tk):
                    style="Accent.TButton",
                    command=self.generate_statement).pack(side="right")
         win.bind("<Button-1>", lambda e: self._stm_hide_popup())
+        win.after(200, lambda: _enable_max_box(win))
 
     def _stm_attach(self, parent, combo, var, all_values):
         """Список-подсказка прямо в форме под полем: отдельное окно не
